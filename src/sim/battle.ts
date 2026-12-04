@@ -182,7 +182,9 @@ function explode(state: BattleState, _p: Projectile, hero: Hero, x: number, y: n
   const dmg = damageFor(hero, def.damage);
   const r = def.radius;
   out.push({ x, y, radius: r, kind: 'explosion' });
+  // Explosions are faction-safe: a shot only damages the opposing castle.
   for (const castle of state.castles) {
+    if (castle.side === hero.side) continue;
     for (let row = 0; row < CASTLE_ROWS; row++) {
       for (let col = 0; col < CASTLE_COLS; col++) {
         const b = castle.cells[row][col];
@@ -196,8 +198,9 @@ function explode(state: BattleState, _p: Projectile, hero: Hero, x: number, y: n
       }
     }
   }
+  // Friendly heroes are protected from splash damage as well.
   for (const t of state.heroes) {
-    if (!t.alive) continue;
+    if (!t.alive || t.side === hero.side) continue;
     const tp = heroPos(state, t);
     const d = Math.hypot(tp.x - x, tp.y - y);
     if (d > r + 10) continue;
