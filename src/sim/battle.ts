@@ -136,17 +136,17 @@ export function stepProjectile(state: BattleState, p: Projectile, dt: number): S
     p.vy += GRAVITY * def.gravityMul * h;
     p.x += p.vx * h;
     p.y += p.vy * h;
-    if (p.x < -200 || p.x > WORLD_W + 200) { impacts.push({ x: p.x, y: p.y, radius: 0, kind: 'miss' }); finishShot(state); return { done: true, impacts }; }
+    if (p.x < -200 || p.x > WORLD_W + 200) { impacts.push({ x: p.x, y: p.y, radius: 0, kind: 'miss' }); finishShot(state, hero.side); return { done: true, impacts }; }
     if (p.y >= GROUND_Y) {
       explode(state, p, hero, p.x, GROUND_Y, impacts);
-      finishShot(state);
+      finishShot(state, hero.side);
       return { done: true, impacts };
     }
     const target = heroAt(state, p.x, p.y, p.heroId);
     const hit = blockAt(state, p.x, p.y, hero.side);
     if (target && target.side !== hero.side) {
       explode(state, p, hero, p.x, p.y, impacts);
-      finishShot(state);
+      finishShot(state, hero.side);
       return { done: true, impacts };
     }
     if (hit) {
@@ -160,13 +160,13 @@ export function stepProjectile(state: BattleState, p: Projectile, dt: number): S
         impacts.push({ x: p.x, y: p.y, radius: 14, kind: 'bore' });
         if (p.pierceLeft === 0 && hit.castle.cells[hit.row][hit.col]) {
           explode(state, p, hero, p.x, p.y, impacts);
-          finishShot(state);
+          finishShot(state, hero.side);
           return { done: true, impacts };
         }
         continue;
       }
       explode(state, p, hero, p.x, p.y, impacts);
-      finishShot(state);
+      finishShot(state, hero.side);
       return { done: true, impacts };
     }
   }
@@ -211,8 +211,9 @@ export function explode(state: BattleState, _p: Projectile, hero: Hero, x: numbe
   hero.buff = 1;
 }
 
-function finishShot(state: BattleState) {
-  settle(state);
+function finishShot(state: BattleState, attackerSide: Side) {
+  const targetSide: Side = attackerSide === 0 ? 1 : 0;
+  settle(state, targetSide);
   checkWinner(state);
   if (state.winner === null) { state.turn = state.turn === 0 ? 1 : 0; state.turnCount++; }
 }
@@ -240,14 +241,15 @@ export function useSupport(state: BattleState, heroId: number): ImpactEvent[] {
       }
     }
   }
-  finishShot(state);
+  finishShot(state, hero.side);
   return out;
 }
 
 /** Collapse: unsupported blocks fall one row; heroes fall. Returns true if anything moved. */
-export function settleStep(state: BattleState): boolean {
+export function settleStep(state: BattleState, onlySide?: Side): boolean {
   let moved = false;
   for (const castle of state.castles) {
+    if (onlySide !== undefined && castle.side !== onlySide) continue;
     for (let r = CASTLE_ROWS - 2; r >= 0; r--) {
       for (let c = 0; c < CASTLE_COLS; c++) {
         const b = castle.cells[r][c];
@@ -283,9 +285,9 @@ export function settleStep(state: BattleState): boolean {
   return moved;
 }
 
-export function settle(state: BattleState) {
+export function settle(state: BattleState, onlySide?: Side) {
   let guard = 40;
-  while (guard-- > 0 && settleStep(state)) { /* loop until stable */ }
+  while (guard-- > 0 && settleStep(state, onlySide)) { /* loop until stable */ }
 }
 
 export function checkWinner(state: BattleState) {
