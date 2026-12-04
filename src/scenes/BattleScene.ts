@@ -45,6 +45,8 @@ export class BattleScene extends Phaser.Scene {
   private wheelImgs: Phaser.GameObjects.Image[] = [];
   private projImg: Phaser.GameObjects.Image | null = null;
   private lastDust = 0;
+  private challengeText!: Phaser.GameObjects.Text;
+  private challenge!: { id: 'swift' | 'guardian' | 'demolition'; title: string; description: string; reward: number };
 
   constructor() { super('Battle'); }
 
@@ -73,6 +75,12 @@ export class BattleScene extends Phaser.Scene {
     this.difficulty = save.trophies < 90 ? 'easy' : save.trophies < 300 ? 'normal' : 'hard';
     const seed = Math.floor(Math.random() * 1e9);
     this.aiSeed = seed ^ 0x9e3779b9;
+    const challenges = [
+      { id: 'swift' as const, title: 'QUICK SIEGE', description: 'Win in 8 turns or fewer', reward: 45 },
+      { id: 'guardian' as const, title: 'PROTECT THE CREW', description: 'Win with at least 2 heroes alive', reward: 45 },
+      { id: 'demolition' as const, title: 'DEMOLITION EXPERT', description: 'Destroy at least 12 enemy blocks', reward: 45 }
+    ];
+    this.challenge = challenges[Math.abs(seed) % challenges.length];
     this.state = createBattle(seed, [
       save.crew.map(kind => ({ kind, level: save.levels[kind] })),
       enemyKinds.map(kind => ({ kind, level: avg }))
@@ -85,6 +93,7 @@ export class BattleScene extends Phaser.Scene {
     for (let i = 0; i < 4; i++) this.wheelImgs.push(this.add.image(0, 0, 'wheel').setDisplaySize(30, 31).setDepth(3));
     this.banner = addText(this, WORLD_W / 2, 28, '', 30, '#fff7e0', true).setShadow(0, 3, '#00000088', 0, false, true).setDepth(6);
     this.hint = addText(this, WORLD_W / 2, 62, '', 16, '#fff7e0').setAlpha(0.9).setDepth(6);
+    this.challengeText = addText(this, WORLD_W / 2, 91, '', 15, '#ffe08a', true).setDepth(6);
 
     // hero chips (player side)
     this.state.heroes.filter(h => h.side === 0).forEach((h, i) => {
@@ -205,7 +214,15 @@ export class BattleScene extends Phaser.Scene {
     const won = this.state.winner === 0;
     const save = loadSave();
     const trophyDelta = won ? 30 : -15;
-    const coins = won ? 60 : 20;
+    const enemyBlocksDestroyed = this.state.initialBlocks[1] - countBlocks(this.state.castles[1]);
+    const survivors = this.state.heroes.filter(h => h.side === 0 && h.alive).length;
+    const challengeComplete = won && (
+      (this.challenge.id === 'swift' && this.state.turnCount <= 8) ||
+      (this.challenge.id === 'guardian' && survivors >= 2) ||
+      (this.challenge.id === 'demolition' && enemyBlocksDestroyed >= 12)
+    );
+    const challengeBonus = challengeComplete ? this.challenge.reward : 0;
+    const coins = (won ? 60 : 20) + challengeBonus;
     save.trophies = Math.max(0, save.trophies + trophyDelta);
     save.coins += coins;
     writeSave(save);
@@ -217,12 +234,13 @@ export class BattleScene extends Phaser.Scene {
     const trophyStat = addStat(this, WORLD_W / 2 - 110, 252, 'medal', `${trophyDelta >= 0 ? '+' : ''}${trophyDelta}`, '#fff', 28, 36);
     const coinStat = addStat(this, WORLD_W / 2 + 110, 252, 'coins', `+${coins}`, '#fff', 28, 36);
     const sub = this.add.container(0, 0, [trophyStat, coinStat]);
-    const again = addButton(this, WORLD_W / 2 - 130, 340, 220, 60, 'REMATCH', () => this.scene.restart(), 0xe4572e);
-    const crew = addButton(this, WORLD_W / 2 + 130, 340, 220, 60, 'CREW', () => this.scene.start('Crew'), 0x4c8fd6);
-    const menu = addButton(this, WORLD_W / 2, 415, 220, 48, 'MENU', () => this.scene.start('Menu'), 0x44566f);
-    this.overlay.push(dim, emblem, title, sub, again.container, crew.container, menu.container);
+    const challengeResult = addText(this, WORLD_W / 2, 302, challengeComplete ? `CHALLENGE COMPLETE  +${challengeBonus} COINS` : won ? 'CHALLENGE NOT COMPLETED' : 'TRY THE CHALLENGE NEXT TIME', 18, challengeComplete ? '#7be495' : '#ffe08a', true);
+    const again = addButton(this, WORLD_W / 2 - 130, 370, 220, 54, 'REMATCH', () => this.scene.restart(), 0xe4572e);
+    const crew = addButton(this, WORLD_W / 2 + 130, 370, 220, 54, 'CREW', () => this.scene.start('Crew'), 0x4c8fd6);
+    const menu = addButton(this, WORLD_W / 2, 448, 220, 44, 'MENU', () => this.scene.start('Menu'), 0x44566f);
+    this.overlay.push(dim, emblem, title, sub, challengeResult, again.container, crew.container, menu.container);
     dim.setDepth(100); emblem.setDepth(101); title.setDepth(101); sub.setDepth(101);
-    again.container.setDepth(101); crew.container.setDepth(101); menu.container.setDepth(101);
+    challengeResult.setDepth(101); again.container.setDepth(101); crew.container.setDepth(101); menu.container.setDepth(101);
   }
 
   // ---------- effects ----------
@@ -355,6 +373,10 @@ export class BattleScene extends Phaser.Scene {
     const sel = this.selectedHero();
     const support = HERO_DEFS[sel.kind].support;
     this.hint.setText(this.phase === 'aim' ? (support ? `${HERO_DEFS[sel.kind].name}: tap USE ABILITY` : 'Pull back from your castle to aim, release to fire') : '');
+    const destroyed = this.state.initialBlocks[1] - countBlocks(this.state.castles[1]);
+    const alive = this.state.heroes.filter(h => h.side === 0 && h.alive).length;
+    const progress = this.challenge.id === 'swift' ? `${this.state.turnCount}/8 turns` : this.challenge.id === 'guardian' ? `${alive}/3 heroes alive` : `${destroyed}/12 blocks destroyed`;
+    this.challengeText.setText(`CHALLENGE: ${this.challenge.title} — ${this.challenge.description}  [${progress}]`);
     this.useBtn.container.setVisible(this.phase === 'aim' && !!support && sel.alive);
     this.state.heroes.filter(h => h.side === 0).forEach((h, i) => {
       this.chipTexts[i].setText(`${HERO_DEFS[h.kind].name}\n${Math.ceil(h.hp)} HP`).setAlpha(h.alive ? 1 : 0.35);
