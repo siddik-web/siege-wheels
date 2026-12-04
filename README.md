@@ -30,6 +30,8 @@ pip install pillow numpy scipy
 python3 tools/prep_assets.py <pack>/individual_png public/assets
 ```
 
+Round 2 (heroes, effects, backgrounds, UI) is specified in `docs/Siege_Wheels_Asset_Pack_Round2.xlsx`. The same script also handles those files: solid sprites on a flat magenta background are keyed out, glow effects on flat black become additive-ready alpha, and full-bleed backgrounds become JPEGs.
+
 Used so far: stone and crate blocks (swapping to the cracked or broken sprite under 50% HP), wheels, cannonball and fuse-barrel projectiles, explosion and dust effects, coins, medal, and the cart, watchtower and keep on the menu. The armoured metal block is the Reinforced Walls icon. The blue crystal is not used yet (no premium currency in the game).
 
 ## Architecture
