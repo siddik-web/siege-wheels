@@ -31,6 +31,8 @@ describe('battle sim', () => {
 
   it('a shot ends the turn and can destroy blocks', () => {
     const s = createBattle(3, [crew(), crew()]);
+    // Stabilize any unsupported blocks before measuring friendly-fire damage.
+    settle(s);
     const before = countBlocks(s.castles[1]) + s.heroes.filter(h => h.side === 1).reduce((n, h) => n + h.hp, 0);
     const friendlyBefore = s.castles[0].cells.flat().reduce((n, b) => n + (b?.hp ?? 0), 0)
       + s.heroes.filter(h => h.side === 0).reduce((n, h) => n + h.hp, 0);
