@@ -177,7 +177,7 @@ function damageFor(hero: Hero, base: number): number {
   return base * levelMul(hero.level) * hero.buff;
 }
 
-function explode(state: BattleState, _p: Projectile, hero: Hero, x: number, y: number, out: ImpactEvent[]) {
+export function explode(state: BattleState, _p: Projectile, hero: Hero, x: number, y: number, out: ImpactEvent[]) {
   const def = HERO_DEFS[hero.kind];
   const dmg = damageFor(hero, def.damage);
   const r = def.radius;
