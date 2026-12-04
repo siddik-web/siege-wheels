@@ -48,7 +48,7 @@ describe('battle sim', () => {
     expect(s.turn).toBe(1);
     const after = countBlocks(s.castles[1]) + s.heroes.filter(h => h.side === 1).reduce((n, h) => n + h.hp, 0);
     expect(after).toBeLessThan(before);
-    expect(JSON.stringify({ castle: s.castles[0], heroes: s.heroes.filter(h => h.side === 0 })).toBe(friendlyBefore);
+    expect(JSON.stringify({ castle: s.castles[0], heroes: s.heroes.filter(h => h.side === 0) })).toBe(friendlyBefore);
   });
 
   it('explosions never damage the firing side castle', () => {
