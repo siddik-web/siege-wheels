@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { Sfx } from './audio';
+import { Music } from './music';
 import { RENDER_SCALE } from './view';
 
 export const FONT = 'Fredoka, system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
@@ -83,6 +84,12 @@ export function addButton(
 export function addMuteButton(scene: Phaser.Scene, x: number, y: number, w = 96, h = 36) {
   const b = addButton(scene, x, y, w, h, '', () => { Sfx.toggle(); b.setLabel(Sfx.isMuted() ? 'SOUND OFF' : 'SOUND ON'); }, 0x44618f);
   b.setLabel(Sfx.isMuted() ? 'SOUND OFF' : 'SOUND ON');
+  return b;
+}
+
+export function addMusicButton(scene: Phaser.Scene, x: number, y: number, w = 96, h = 36) {
+  const label = () => Music.isOff() ? 'MUSIC OFF' : 'MUSIC ON';
+  const b = addButton(scene, x, y, w, h, label(), () => { Music.toggle(); b.setLabel(label()); }, 0x44618f);
   return b;
 }
 

@@ -1,4 +1,5 @@
 import type { HeroKind } from './sim/types';
+import type { Daily } from './sim/rewards';
 import { BUILD_BUDGET, DEFAULT_LAYOUT, validateLayout } from './sim/layouts';
 
 export interface SaveData {
@@ -9,6 +10,8 @@ export interface SaveData {
   layout: string[];
   upgrades: { armor: number; budget: number };
   stars: number[]; // best star rating per campaign level
+  daily: Daily;
+  winStreak: number;
 }
 
 const KEY = 'siege-wheels-save-v1';
@@ -20,7 +23,9 @@ const DEFAULT: SaveData = {
   crew: ['cannoneer', 'bomber', 'medic'],
   layout: DEFAULT_LAYOUT,
   upgrades: { armor: 0, budget: 0 },
-  stars: []
+  stars: [],
+  daily: { last: '', streak: 0 },
+  winStreak: 0
 };
 
 export function loadSave(): SaveData {
@@ -33,6 +38,7 @@ export function loadSave(): SaveData {
       return {
         ...DEFAULT, ...d, upgrades,
         stars: [...(d.stars ?? [])],
+        daily: { ...DEFAULT.daily, ...(d.daily ?? {}) },
         levels: { ...DEFAULT.levels, ...(d.levels ?? {}) },
         crew: d.crew?.length === 3 ? d.crew : DEFAULT.crew,
         layout: d.layout && validateLayout(d.layout, 3, budget).ok ? d.layout : DEFAULT.layout

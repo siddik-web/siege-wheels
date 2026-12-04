@@ -1,6 +1,7 @@
 import '@fontsource/fredoka/400.css';
 import '@fontsource/fredoka/700.css';
 import Phaser from 'phaser';
+import { initAudioLifecycle } from './music';
 import { BootScene } from './scenes/BootScene';
 import { MenuScene } from './scenes/MenuScene';
 import { CrewScene } from './scenes/CrewScene';
@@ -12,6 +13,7 @@ import { WORLD_H, WORLD_W } from './sim/types';
 import { fitCanvas, RENDER_SCALE } from './view';
 
 function start() {
+  initAudioLifecycle();
   const game = new Phaser.Game({
     type: Phaser.AUTO,
     parent: 'game',

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { Music } from '../music';
 import { drawBackdrop, heroKey } from '../art';
 import { addButton, addPanel, addText, addTitle } from '../ui';
 import { setupCamera } from '../view';
@@ -39,6 +40,7 @@ export class BuilderScene extends Phaser.Scene {
     this.toolBtns = {};
 
     setupCamera(this);
+    Music.play('menu');
     drawBackdrop(this, 0.6);
     addTitle(this, WORLD_W / 2, 36, 'BUILD YOUR CASTLE', 34);
     addText(this, WORLD_W / 2, 78, 'Paint blocks, then place your 3 heroes on top of solid blocks', 17, '#cdd9f0');

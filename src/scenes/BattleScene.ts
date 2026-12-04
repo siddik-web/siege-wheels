@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
+import { Music } from '../music';
+import { shotCallout, winStreakBonus } from '../sim/rewards';
 import { drawBackdrop, heroKey } from '../art';
-import { addButton, addFullscreenButton, addMuteButton, addPanel, addStat, addText, addTitle, GOLD } from '../ui';
+import { addButton, addFullscreenButton, addMusicButton, addMuteButton, addPanel, addStat, addText, addTitle, GOLD } from '../ui';
 import { setupCamera } from '../view';
 import { Sfx } from '../audio';
 import { armorMul, budgetFor, loadSave, writeSave } from '../save';
@@ -27,6 +29,7 @@ const QUICK_BARRELS = 2;
 const HUD_Y = 478; // top of the bottom command bar
 const CHIP_W = 150;
 const HERO_SIZE = 31;
+const SLOWMO_SECONDS = 0.9;
 
 export class BattleScene extends Phaser.Scene {
   private state!: BattleState;
@@ -50,6 +53,10 @@ export class BattleScene extends Phaser.Scene {
   private integrity: Phaser.GameObjects.Text[] = [];
   private aimText!: Phaser.GameObjects.Text;
   private lastBanner = '';
+  private shot: { alive: number; blocks: number; health: number } | null = null; // enemy before the player's shot
+  private combo = 0;
+  private skillCoins = 0;
+  private slowT = 0;
   private useBtn!: ReturnType<typeof addButton>;
   private difficulty: Difficulty = 'easy';
   private aiSeed = 1;
@@ -92,6 +99,11 @@ export class BattleScene extends Phaser.Scene {
     this.heroImgs = new Map();
     this.integrity = [];
     this.lastBanner = '';
+    this.shot = null;
+    this.combo = 0;
+    this.skillCoins = 0;
+    this.slowT = 0;
+    this.tweens.timeScale = 1;
     this.proj = null;
     this.trail = [];
     this.dragging = false;
@@ -126,6 +138,7 @@ export class BattleScene extends Phaser.Scene {
     this.phase = 'intro';
 
     setupCamera(this);
+    Music.play('battle');
     drawBackdrop(this);
     this.gfx = this.add.graphics().setDepth(2);
     for (let i = 0; i < 4; i++) this.wheelImgs.push(this.add.image(0, 0, 'wheel').setDisplaySize(30, 31).setDepth(3));
@@ -256,14 +269,16 @@ export class BattleScene extends Phaser.Scene {
     const quit = addButton(this, WORLD_W / 2, this.sys.game.device.fullscreen.available ? 408 : 356, 280, 46, forfeit ? 'FORFEIT  (-15)' : 'QUIT', () => {
       if (forfeit) {
         const s = loadSave();
+        s.winStreak = 0;
         s.trophies = Math.max(0, s.trophies - 15);
         writeSave(s);
       }
       this.scene.start(this.level ? 'Campaign' : 'Menu');
     }, 0x44566f);
-    const sound = addMuteButton(this, WORLD_W / 2, 296, 280, 46);
+    const sound = addMuteButton(this, WORLD_W / 2 - 72, 296, 136, 46);
+    const music = addMusicButton(this, WORLD_W / 2 + 72, 296, 136, 46);
     const full = addFullscreenButton(this, WORLD_W / 2, 356, 280, 40);
-    this.overlay = [dim, card, title, resume.container, sound.container, quit.container, ...(full ? [full.container] : [])];
+    this.overlay = [dim, card, title, resume.container, sound.container, music.container, quit.container, ...(full ? [full.container] : [])];
     this.overlay.forEach((o, i) => (o as Phaser.GameObjects.Container).setDepth(i === 0 ? 100 : 101));
   }
 
@@ -275,9 +290,35 @@ export class BattleScene extends Phaser.Scene {
   }
 
   // ---------- turn flow ----------
+  private enemyTally() {
+    const crew = this.state.heroes.filter(h => h.side === 1);
+    const walls = this.state.castles[1].cells.flat().reduce((n, b) => n + (b?.hp ?? 0), 0);
+    return { alive: crew.filter(h => h.alive).length, blocks: countBlocks(this.state.castles[1]), health: walls + crew.reduce((n, h) => n + h.hp, 0) };
+  }
+
+  /** Praise and pay for the player's shot once it has fully resolved. */
+  private scoreShot() {
+    if (!this.shot) return;
+    const before = this.shot, after = this.enemyTally();
+    this.shot = null;
+    this.combo = after.health < before.health ? this.combo + 1 : 0;
+    const kos = before.alive - after.alive;
+    const call = shotCallout({ kos, blocks: before.blocks - after.blocks, combo: this.combo });
+    if (!call) return;
+    this.skillCoins += call.bonus;
+    Sfx.cheer(kos + Math.min(2, this.combo - 1));
+    const t = addTitle(this, WORLD_W / 2, 182, call.text, 40, GOLD).setDepth(7);
+    const sub = addText(this, WORLD_W / 2, 220, `+${call.bonus} coins`, 18, '#fff', true).setStroke('#16233b', 5).setDepth(7);
+    this.tweens.add({ targets: t, scale: { from: 0.3, to: 1 }, duration: 320, ease: 'Back.easeOut' });
+    this.tweens.add({ targets: [t, sub], alpha: 0, y: '-=26', delay: 1000, duration: 400, onComplete: () => { t.destroy(); sub.destroy(); } });
+  }
+
   private fire(shot: Shot) {
+    const mine = this.state.heroes.find(h => h.id === shot.heroId)?.side === 0;
+    const before = mine ? this.enemyTally() : null;
     const p = spawnProjectile(this.state, shot);
     if (!p) return;
+    this.shot = before;
     this.proj = p;
     this.trail = [];
     const kind = this.state.heroes.find(h => h.id === shot.heroId)!.kind;
@@ -296,9 +337,15 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private afterAction() {
+    const knockedOut = this.snap && this.state.heroes.some(h => !h.alive && this.snap!.alive.has(h.id));
     this.diffDebris();
+    this.scoreShot();
+    if (knockedOut) {
+      this.slowT = SLOWMO_SECONDS;
+      this.cameras.main.flash(180, 255, 240, 200);
+    }
     if (this.state.winner !== null) { this.endBattle(); return; }
-    if (this.state.turn === 1) { this.phase = 'enemyWait'; this.wait = 1100; }
+    if (this.state.turn === 1) { this.phase = 'enemyWait'; this.wait = knockedOut ? 1700 : 1100; }
     else {
       this.phase = 'aim';
       const cur = this.selectedHero();
@@ -350,10 +397,20 @@ export class BattleScene extends Phaser.Scene {
       if (good) coins += this.challenge.reward;
       note = good ? `CHALLENGE COMPLETE  +${this.challenge.reward} COINS` : won ? 'CHALLENGE NOT COMPLETED' : 'TRY THE CHALLENGE NEXT TIME';
     }
+    save.winStreak = won ? save.winStreak + 1 : 0;
+    const streakCoins = won ? winStreakBonus(save.winStreak) : 0;
+    coins += streakCoins + this.skillCoins;
+    const extras = [
+      this.skillCoins ? `Skill shots +${this.skillCoins}` : '',
+      streakCoins ? `Win streak x${save.winStreak} +${streakCoins}` : ''
+    ].filter(Boolean).join('     ');
     save.trophies = Math.max(0, save.trophies + trophyDelta);
     save.coins += coins;
     writeSave(save);
 
+    Music.stop();
+    this.tweens.timeScale = 1;
+    this.slowT = 0;
     if (won) Sfx.win(); else Sfx.lose();
     const dim = this.add.rectangle(WORLD_W / 2, WORLD_H / 2, WORLD_W, WORLD_H, 0x0b1426, 0.7);
     const card = addPanel(this, WORLD_W / 2, 296, 620, 400, { radius: 24 });
@@ -364,16 +421,33 @@ export class BattleScene extends Phaser.Scene {
       : addStat(this, WORLD_W / 2 - 110, 252, 'medal', `${trophyDelta >= 0 ? '+' : ''}${trophyDelta}`, '#fff', 28, 36);
     const coinStat = addStat(this, WORLD_W / 2 + 110, 252, 'coins', `+${coins}`, '#fff', 28, 36);
     const result = addText(this, WORLD_W / 2, 302, note, 18, good ? '#7be495' : '#ffe08a', true);
+    const detail = addText(this, WORLD_W / 2, 326, extras, 14, '#cdd9f0', true);
+    this.countUp(coinStat.list[1] as Phaser.GameObjects.Text, coins);
     const next = this.level && won && this.levelIndex + 1 < LEVELS.length;
     const again = addButton(this, WORLD_W / 2 - 130, 370, 220, 54, next ? 'NEXT SIEGE' : 'REMATCH',
       () => this.scene.restart({ level: next ? this.levelIndex + 1 : this.levelIndex }), 0xe4572e);
     const crew = addButton(this, WORLD_W / 2 + 130, 370, 220, 54, this.level ? 'MAP' : 'CREW',
       () => this.scene.start(this.level ? 'Campaign' : 'Crew'), 0x4c8fd6);
     const menu = addButton(this, WORLD_W / 2, 448, 220, 44, 'MENU', () => this.scene.start('Menu'), 0x44566f);
-    [dim, card, emblem, title, reward, coinStat, result, again.container, crew.container, menu.container]
+    [dim, card, emblem, title, reward, coinStat, result, detail, again.container, crew.container, menu.container]
       .forEach((o, i) => { o.setDepth(i === 0 ? 100 : 101); this.overlay.push(o); });
     emblem.setDepth(102);
     this.tweens.add({ targets: emblem, scale: { from: 0, to: emblem.scale }, duration: 450, ease: 'Back.easeOut' });
+  }
+
+  private countUp(label: Phaser.GameObjects.Text, total: number) {
+    let shown = -1;
+    label.setText('+0');
+    this.tweens.addCounter({
+      from: 0, to: total, duration: 900, delay: 350, ease: 'Quad.easeOut',
+      onUpdate: tween => {
+        const v = Math.round(tween.getValue() ?? 0);
+        if (Math.floor(v / 12) !== Math.floor(shown / 12)) Sfx.coin();
+        shown = v;
+        label.setText(`+${v}`);
+      },
+      onComplete: () => label.setText(`+${total}`)
+    });
   }
 
   // ---------- effects ----------
@@ -466,7 +540,9 @@ export class BattleScene extends Phaser.Scene {
   // ---------- loop ----------
   update(_t: number, delta: number) {
     if (this.phase === 'paused') return;
-    const dt = Math.min(delta, 33) / 1000;
+    let dt = Math.min(delta, 33) / 1000;
+    if (this.slowT > 0) { this.slowT -= dt; dt *= 0.3; }
+    this.tweens.timeScale = this.slowT > 0 ? 0.45 : 1;
 
     if (this.phase === 'intro') {
       this.introT += dt / 1.4;

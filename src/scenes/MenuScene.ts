@@ -1,8 +1,11 @@
 import Phaser from 'phaser';
+import { Sfx } from '../audio';
+import { Music } from '../music';
+import { DAILY_COINS, dailyOffer, dayKey, winStreakBonus } from '../sim/rewards';
 import { drawBackdrop } from '../art';
-import { addButton, addFullscreenButton, addMuteButton, addPanel, addPill, addText, addTitle, CREAM, GOLD } from '../ui';
+import { addButton, addFullscreenButton, addMusicButton, addMuteButton, addPanel, addPill, addText, addTitle, CREAM, GOLD } from '../ui';
 import { setupCamera } from '../view';
-import { loadSave } from '../save';
+import { loadSave, writeSave } from '../save';
 import { LEVELS } from '../sim/campaign';
 import { GROUND_Y, WORLD_W } from '../sim/types';
 
@@ -12,6 +15,7 @@ export class MenuScene extends Phaser.Scene {
   create() {
     const save = loadSave();
     setupCamera(this);
+    Music.play('menu');
     drawBackdrop(this);
 
     // pack art: siege cart and watchtower on the left, keep on the right
@@ -33,11 +37,45 @@ export class MenuScene extends Phaser.Scene {
     addButton(this, WORLD_W / 2, 368, 304, 46, 'CREW & UPGRADES', () => this.scene.start('Crew'), 0x3d7fd1);
     addButton(this, WORLD_W / 2, 420, 148, 46, 'BUILD', () => this.scene.start('Builder'), 0x45a35a).container.x = WORLD_W / 2 - 78;
     addButton(this, WORLD_W / 2 + 78, 420, 148, 46, 'WORKSHOP', () => this.scene.start('Workshop'), 0x8a63c9);
-    addText(this, WORLD_W / 2, 466, 'Pull back to aim, release to fire', 14, '#b9c9e6');
+    const footer = save.winStreak > 0 ? `WIN STREAK ${save.winStreak}   next win +${winStreakBonus(save.winStreak + 1)} coins` : 'Pull back to aim, release to fire';
+    addText(this, WORLD_W / 2, 466, footer, 14, save.winStreak > 0 ? GOLD : '#b9c9e6', save.winStreak > 0);
 
     addPill(this, 82, 32, 'medal', save.trophies);
     addPill(this, 216, 32, 'coins', save.coins);
-    addMuteButton(this, WORLD_W - 70, 32, 116, 38);
-    addFullscreenButton(this, WORLD_W - 204, 32, 136, 38);
+    addMuteButton(this, WORLD_W - 64, 32, 108, 38);
+    addMusicButton(this, WORLD_W - 180, 32, 108, 38);
+    addFullscreenButton(this, WORLD_W - 306, 32, 128, 38);
+    this.showDailyReward();
+  }
+
+  private showDailyReward() {
+    const offer = dailyOffer(loadSave().daily, dayKey(new Date()));
+    if (!offer) return;
+    const parts: Phaser.GameObjects.GameObject[] = [
+      this.add.rectangle(WORLD_W / 2, 270, WORLD_W, 540, 0x0b1426, 0.75).setInteractive(),
+      addPanel(this, WORLD_W / 2, 270, 720, 300, { radius: 24, alpha: 1, border: 0xffc53d }),
+      addTitle(this, WORLD_W / 2, 156, 'DAILY REWARD', 40),
+      addText(this, WORLD_W / 2, 196, 'Come back tomorrow for a bigger one', 15, '#cdd9f0')
+    ];
+    DAILY_COINS.forEach((coins, i) => {
+      const x = WORLD_W / 2 + (i - 3) * 94;
+      const today = i === offer.day, claimed = i < offer.day;
+      parts.push(
+        addPanel(this, x, 270, 84, 104, { fill: today ? 0xd9822f : 0x2b4066, border: today ? 0xffe27a : 0x4a6392, alpha: claimed ? 0.45 : 1, radius: 12 }),
+        addText(this, x, 234, `DAY ${i + 1}`, 13, '#fff', true),
+        this.add.image(x, 269, i === DAILY_COINS.length - 1 ? 'crystal' : 'coins').setDisplaySize(36, 34).setAlpha(claimed ? 0.45 : 1),
+        addText(this, x, 304, claimed ? '\u2713' : `${coins}`, 17, GOLD, true)
+      );
+    });
+    const claim = addButton(this, WORLD_W / 2, 374, 260, 54, `CLAIM  ${offer.coins} COINS`, () => {
+      const s = loadSave();
+      s.coins += offer.coins;
+      s.daily = { last: dayKey(new Date()), streak: offer.streak };
+      writeSave(s);
+      Sfx.coin();
+      this.scene.restart();
+    }, 0x45a35a);
+    parts.push(claim.container);
+    parts.forEach(o => (o as Phaser.GameObjects.Container).setDepth(100));
   }
 }

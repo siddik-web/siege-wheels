@@ -7,15 +7,21 @@ let ctx: AudioContext | null = null;
 let muted = (() => { try { return localStorage.getItem(KEY) === '1'; } catch { return false; } })();
 let lastThud = 0;
 
-function ac(): AudioContext | null {
-  if (muted) return null;
+/** The one context shared by effects and music. */
+export function audioContext(): AudioContext | null {
   if (!ctx) {
     const C = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!C) return null;
     ctx = new C();
   }
-  if (ctx.state === 'suspended') void ctx.resume();
   return ctx;
+}
+
+function ac(): AudioContext | null {
+  if (muted) return null;
+  const c = audioContext();
+  if (c?.state === 'suspended') void c.resume();
+  return c;
 }
 
 function tone(f0: number, f1: number, dur: number, type: OscillatorType = 'sine', vol = 0.2, delay = 0) {
@@ -74,6 +80,8 @@ export const Sfx = {
     lastThud = now;
     noise(0.14, 380, 0.22);
   },
+  coin() { tone(990, 990, 0.07, 'square', 0.07); tone(1480, 1480, 0.16, 'square', 0.06, 0.07); },
+  cheer(level: number) { [523, 659, 784, 1047, 1319].slice(0, 2 + Math.min(3, level)).forEach((f, i) => tone(f, f, 0.14, 'triangle', 0.14, i * 0.07)); },
   win() { [392, 494, 587, 784].forEach((f, i) => tone(f, f, 0.28, 'triangle', 0.16, i * 0.13)); },
   lose() { [392, 330, 262, 196].forEach((f, i) => tone(f, f * 0.97, 0.34, 'sawtooth', 0.1, i * 0.17)); }
 };

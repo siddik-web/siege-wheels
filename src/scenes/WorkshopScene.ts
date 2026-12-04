@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { Music } from '../music';
 import { drawBackdrop } from '../art';
 import { addButton, addPanel, addPill, addText, addTitle } from '../ui';
 import { setupCamera } from '../view';
@@ -30,6 +31,7 @@ export class WorkshopScene extends Phaser.Scene {
 
   create() {
     setupCamera(this);
+    Music.play('menu');
     this.render();
   }
 

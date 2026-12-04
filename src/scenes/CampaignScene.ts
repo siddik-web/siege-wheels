@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { Music } from '../music';
 import { drawBackdrop } from '../art';
 import { addButton, addPill, addText, addTitle, GOLD } from '../ui';
 import { setupCamera } from '../view';
@@ -13,6 +14,7 @@ export class CampaignScene extends Phaser.Scene {
     const save = loadSave();
     const total = save.stars.reduce((n, s) => n + (s ?? 0), 0);
     setupCamera(this);
+    Music.play('menu');
     drawBackdrop(this, 0.6);
     addTitle(this, WORLD_W / 2, 40, 'CAMPAIGN', 40);
     addText(this, WORLD_W / 2, 84, `★ ${total} / ${LEVELS.length * 3}`, 20, GOLD, true);

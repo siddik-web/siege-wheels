@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { Music } from '../music';
 import { drawBackdrop, heroKey } from '../art';
 import { addButton, addPanel, addPill, addText, addTitle, GOLD } from '../ui';
 import { setupCamera } from '../view';
@@ -11,6 +12,7 @@ export class CrewScene extends Phaser.Scene {
 
   create() {
     setupCamera(this);
+    Music.play('menu');
     this.render();
   }
 
