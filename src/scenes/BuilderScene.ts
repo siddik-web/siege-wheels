@@ -1,9 +1,11 @@
 import Phaser from 'phaser';
-import { addButton, addText } from '../ui';
+import { drawBackdrop, heroKey } from '../art';
+import { addButton, addPanel, addText, addTitle } from '../ui';
+import { setupCamera } from '../view';
 import { budgetFor, loadSave, writeSave } from '../save';
-import { HERO_DEFS } from '../sim/heroes';
 import { DEFAULT_LAYOUT, STONE_COST, validateLayout, WOOD_COST } from '../sim/layouts';
-import { CASTLE_COLS, CASTLE_ROWS, WORLD_H, WORLD_W } from '../sim/types';
+import { supportedCells } from '../sim/battle';
+import { CASTLE_COLS, CASTLE_ROWS, WORLD_W } from '../sim/types';
 
 type Tool = '#' | 'w' | '.' | 'H';
 const TS = 46; // tile size
@@ -16,6 +18,9 @@ export class BuilderScene extends Phaser.Scene {
   private info!: Phaser.GameObjects.Text;
   private status!: Phaser.GameObjects.Text;
   private labels: Phaser.GameObjects.Text[] = [];
+  private tiles: Phaser.GameObjects.Image[] = [];
+  private heroes: Phaser.GameObjects.Image[] = [];
+  private marks!: Phaser.GameObjects.Graphics;
   private toolBtns: Partial<Record<Tool, ReturnType<typeof addButton>>> = {};
   private saveBtn!: ReturnType<typeof addButton>;
   private painting = false;
@@ -33,28 +38,38 @@ export class BuilderScene extends Phaser.Scene {
     this.labels = [];
     this.toolBtns = {};
 
-    this.add.rectangle(WORLD_W / 2, WORLD_H / 2, WORLD_W, WORLD_H, 0x1b2a41);
-    addText(this, WORLD_W / 2, 36, 'BUILD YOUR CASTLE', 34, '#fff7e0', true);
-    addText(this, WORLD_W / 2, 74, 'Paint blocks, then place your 3 heroes on top of solid blocks', 18, '#9fb3cf');
+    setupCamera(this);
+    drawBackdrop(this, 0.6);
+    addTitle(this, WORLD_W / 2, 36, 'BUILD YOUR CASTLE', 34);
+    addText(this, WORLD_W / 2, 78, 'Paint blocks, then place your 3 heroes on top of solid blocks', 17, '#cdd9f0');
+    addPanel(this, 690, 289, 300, 346, { radius: 18 });
     this.gfx = this.add.graphics();
+    this.tiles = [];
+    this.heroes = [];
+    for (let i = 0; i < CASTLE_COLS * CASTLE_ROWS; i++) {
+      const x = GX + (i % CASTLE_COLS) * TS + TS / 2, y = GY + Math.floor(i / CASTLE_COLS) * TS + TS / 2;
+      this.tiles.push(this.add.image(x, y, 'stone').setVisible(false));
+    }
+    for (let i = 0; i < 3; i++) this.heroes.push(this.add.image(0, 0, heroKey(this.crewKinds[i])).setDisplaySize(44, 44).setVisible(false));
+    this.marks = this.add.graphics();
 
     const px = 560;
     const tools: [Tool, string, number][] = [['#', `STONE  (${STONE_COST})`, 0x8d90a6], ['w', `WOOD  (${WOOD_COST})`, 0xb4793c], ['H', 'HERO SLOT', 0x58b368], ['.', 'ERASE', 0x6b4a4a]];
     tools.forEach(([t, label, color], i) => {
-      this.toolBtns[t] = addButton(this, px + 130, 150 + i * 56, 260, 46, label, () => { this.tool = t; this.refresh(); }, color);
+      this.toolBtns[t] = addButton(this, px + 130, 154 + i * 52, 260, 44, label, () => { this.tool = t; this.refresh(); }, color);
     });
-    this.info = addText(this, px + 130, 385, '', 20, '#fff', true);
-    this.status = addText(this, px + 130, 418, '', 16, '#ffb3a1');
-    this.status.setWordWrapWidth(280);
+    this.info = addText(this, px + 130, 371, '', 19, '#fff', true);
+    this.status = addText(this, px + 130, 405, '', 14, '#ffb3a1');
+    this.status.setWordWrapWidth(270).setAlign('center');
 
-    addButton(this, px + 40, 480, 120, 44, 'RESET', () => { this.grid = DEFAULT_LAYOUT.map(r => r.split('')); this.refresh(); }, 0x44566f);
-    addButton(this, px + 130 + 60, 480, 130, 44, 'CLEAR', () => { this.grid = this.grid.map(r => r.map(() => '.')); this.refresh(); }, 0x44566f);
-    this.saveBtn = addButton(this, 240, 492, 200, 46, 'SAVE & BACK', () => this.saveAndExit(), 0x58b368);
-    addButton(this, 60 + 10, 492, 100, 46, 'BACK', () => this.scene.start('Menu'), 0x44566f);
+    addButton(this, px + 65, 442, 122, 38, 'RESET', () => { this.grid = DEFAULT_LAYOUT.map(r => r.split('')); this.refresh(); }, 0x44566f);
+    addButton(this, px + 195, 442, 122, 38, 'CLEAR', () => { this.grid = this.grid.map(r => r.map(() => '.')); this.refresh(); }, 0x44566f);
+    this.saveBtn = addButton(this, 300, 505, 220, 46, 'SAVE & BACK', () => this.saveAndExit(), 0x58b368);
+    addButton(this, 116, 505, 112, 46, 'BACK', () => this.scene.start('Menu'), 0x44566f);
 
     // hero order markers
     for (let i = 0; i < 3; i++) {
-      this.labels.push(this.add.text(0, 0, '', { fontFamily: 'system-ui, sans-serif', fontSize: '18px', color: '#fff', fontStyle: 'bold' }).setOrigin(0.5));
+      this.labels.push(addText(this, 0, 0, '', 16, '#fff', true).setStroke('#16233b', 5));
     }
 
     const zone = this.add.zone(GX, GY, CASTLE_COLS * TS, CASTLE_ROWS * TS).setOrigin(0).setInteractive();
@@ -83,35 +98,51 @@ export class BuilderScene extends Phaser.Scene {
     const check = validateLayout(layout, 3, this.budget);
     const g = this.gfx;
     g.clear();
-    g.fillStyle(0x2a3f5f).fillRect(GX - 8, GY - 8, CASTLE_COLS * TS + 16, CASTLE_ROWS * TS + 28);
+    this.marks.clear();
+    addPanel(this, GX + CASTLE_COLS * TS / 2, GY + CASTLE_ROWS * TS / 2 + 5, CASTLE_COLS * TS + 20, CASTLE_ROWS * TS + 28, { g });
     for (let r = 0; r < CASTLE_ROWS; r++) {
       for (let c = 0; c < CASTLE_COLS; c++) {
         const ch = this.grid[r][c];
-        const x = GX + c * TS, y = GY + r * TS;
-        g.fillStyle(0x23344f).fillRect(x + 1, y + 1, TS - 2, TS - 2);
-        if (ch === '#') g.fillStyle(0x8d90a6).fillRect(x + 2, y + 2, TS - 4, TS - 4).lineStyle(2, 0x2b2b3a, 0.6).strokeRect(x + 2, y + 2, TS - 4, TS - 4);
-        if (ch === 'w') g.fillStyle(0xb4793c).fillRect(x + 2, y + 2, TS - 4, TS - 4).lineStyle(1, 0x6e4620, 0.7).lineBetween(x + 5, y + TS / 2, x + TS - 5, y + TS / 2);
+        g.fillStyle(0x2b4066).fillRoundedRect(GX + c * TS + 1, GY + r * TS + 1, TS - 2, TS - 2, 6);
+        const tile = this.tiles[r * CASTLE_COLS + c];
+        tile.setVisible(ch === '#' || ch === 'w');
+        if (tile.visible) tile.setTexture(ch === '#' ? 'stone' : 'crate').setDisplaySize(TS, TS);
       }
     }
-    g.fillStyle(0x3a3a46).fillRect(GX - 8, GY + CASTLE_ROWS * TS, CASTLE_COLS * TS + 16, 12);
+    g.fillStyle(0x3a3a46).fillRoundedRect(GX - 6, GY + CASTLE_ROWS * TS, CASTLE_COLS * TS + 12, 12, 4);
     // heroes in scan order
     let n = 0;
     this.labels.forEach(l => l.setText(''));
+    this.heroes.forEach(h => h.setVisible(false));
     for (let r = 0; r < CASTLE_ROWS; r++) {
       for (let c = 0; c < CASTLE_COLS; c++) {
         if (this.grid[r][c] !== 'H') continue;
         const x = GX + c * TS + TS / 2, y = GY + r * TS + TS / 2;
-        const kind = this.crewKinds[n % 3];
-        g.fillStyle(HERO_DEFS[kind].color).fillCircle(x, y, 16).lineStyle(2, 0xffffff, 0.8).strokeCircle(x, y, 16);
-        if (n < 3) this.labels[n].setPosition(x, y).setText(String(n + 1));
+        if (n < 3) {
+          this.heroes[n].setPosition(x, y).setVisible(true);
+          this.labels[n].setPosition(x - 15, y + 13).setText(String(n + 1));
+        } else {
+          this.marks.lineStyle(3, 0xff5a4a).strokeCircle(x, y, 15);
+        }
         n++;
       }
     }
-    for (const [t, b] of Object.entries(this.toolBtns) as [Tool, ReturnType<typeof addButton>][]) b.container.setAlpha(t === this.tool ? 1 : 0.6);
+    for (const [t, b] of Object.entries(this.toolBtns) as [Tool, ReturnType<typeof addButton>][]) b.container.setAlpha(t === this.tool ? 1 : 0.5).setScale(t === this.tool ? 1.03 : 1);
     this.info.setText(`Cost ${check.cost} / ${this.budget}    Heroes ${check.heroes}/3`);
     this.info.setColor(check.cost > this.budget ? '#ff8a7a' : '#fff');
-    this.status.setText(check.ok ? 'Ready to battle.' : check.error ?? '');
-    this.status.setColor(check.ok ? '#7be495' : '#ffb3a1');
+    const solid = (r: number, c: number) => this.grid[r][c] === '#' || this.grid[r][c] === 'w';
+    const holds = supportedCells(solid);
+    let loose = 0;
+    for (let r = 0; r < CASTLE_ROWS; r++) {
+      for (let c = 0; c < CASTLE_COLS; c++) {
+        if (!solid(r, c) || holds[r][c]) continue;
+        loose++;
+        this.marks.lineStyle(3, 0xff5a4a).strokeRect(GX + c * TS + 3, GY + r * TS + 3, TS - 6, TS - 6);
+      }
+    }
+    const warning = loose ? `${loose} outlined block(s) are unsupported and will collapse.` : '';
+    this.status.setText(check.ok ? warning || 'Ready to battle.' : check.error ?? '');
+    this.status.setColor(check.ok && !loose ? '#7be495' : '#ffb3a1');
     this.saveBtn.setEnabled(check.ok);
   }
 

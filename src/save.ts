@@ -8,6 +8,7 @@ export interface SaveData {
   crew: HeroKind[];
   layout: string[];
   upgrades: { armor: number; budget: number };
+  stars: number[]; // best star rating per campaign level
 }
 
 const KEY = 'siege-wheels-save-v1';
@@ -18,7 +19,8 @@ const DEFAULT: SaveData = {
   levels: { cannoneer: 1, bomber: 1, driller: 1, medic: 1, rallier: 1 },
   crew: ['cannoneer', 'bomber', 'medic'],
   layout: DEFAULT_LAYOUT,
-  upgrades: { armor: 0, budget: 0 }
+  upgrades: { armor: 0, budget: 0 },
+  stars: []
 };
 
 export function loadSave(): SaveData {
@@ -30,6 +32,7 @@ export function loadSave(): SaveData {
       const budget = BUILD_BUDGET + BUDGET_PER_LEVEL * upgrades.budget;
       return {
         ...DEFAULT, ...d, upgrades,
+        stars: [...(d.stars ?? [])],
         levels: { ...DEFAULT.levels, ...(d.levels ?? {}) },
         crew: d.crew?.length === 3 ? d.crew : DEFAULT.crew,
         layout: d.layout && validateLayout(d.layout, 3, budget).ok ? d.layout : DEFAULT.layout

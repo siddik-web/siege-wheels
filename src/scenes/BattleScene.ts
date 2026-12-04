@@ -1,22 +1,32 @@
 import Phaser from 'phaser';
-import { addButton, addMuteButton, addStat, addText, FONT } from '../ui';
+import { drawBackdrop, heroKey } from '../art';
+import { addButton, addFullscreenButton, addMuteButton, addPanel, addStat, addText, addTitle, GOLD } from '../ui';
+import { setupCamera } from '../view';
 import { Sfx } from '../audio';
 import { armorMul, budgetFor, loadSave, writeSave } from '../save';
 import { ALL_KINDS, HERO_DEFS } from '../sim/heroes';
 import {
-  createBattle, heroPos, spawnProjectile, stepProjectile, traceShot, useSupport, castleTop, countBlocks
+  canShoot, createBattle, heroPos, spawnProjectile, stepProjectile, traceShot, useSupport, castleTop, countBlocks
 } from '../sim/battle';
 import { chooseAction, Difficulty } from '../sim/ai';
+import { CampaignLevel, LEVELS, playerShots, STAR_REWARD, starsFor } from '../sim/campaign';
 import {
-  Block, BattleState, CASTLE_COLS, CASTLE_ROWS, CELL, GROUND_Y, Hero, HeroKind, ImpactEvent, Projectile, Shot,
+  Block, BattleState, CHARGE_FULL, CASTLE_COLS, CASTLE_ROWS, CELL, GROUND_Y, Hero, HeroKind, ImpactEvent, Projectile, Shot,
   WORLD_H, WORLD_W
 } from '../sim/types';
 
-type Phase = 'intro' | 'aim' | 'flying' | 'enemyWait' | 'over';
+type Phase = 'intro' | 'aim' | 'flying' | 'enemyWait' | 'paused' | 'over';
 
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; grav: number }
 
 const PULL_MAX = 150;
+const GUIDE_LONG = 40; // trajectory preview points while learning
+const GUIDE_SHORT = 22;
+const QUICK_WIND = 60;
+const QUICK_BARRELS = 2;
+const HUD_Y = 478; // top of the bottom command bar
+const CHIP_W = 150;
+const HERO_SIZE = 31;
 
 export class BattleScene extends Phaser.Scene {
   private state!: BattleState;
@@ -34,10 +44,22 @@ export class BattleScene extends Phaser.Scene {
   private banner!: Phaser.GameObjects.Text;
   private hint!: Phaser.GameObjects.Text;
   private chipTexts: Phaser.GameObjects.Text[] = [];
+  private heroImgs = new Map<number, Phaser.GameObjects.Image>();
+  private hud!: Phaser.GameObjects.Graphics;
+  private overGfx!: Phaser.GameObjects.Graphics;
+  private integrity: Phaser.GameObjects.Text[] = [];
+  private aimText!: Phaser.GameObjects.Text;
+  private lastBanner = '';
   private useBtn!: ReturnType<typeof addButton>;
   private difficulty: Difficulty = 'easy';
   private aiSeed = 1;
-  private snap: { blocks: Map<Block, { ci: number; col: number; row: number }>; heroRows: Map<number, number>; alive: Set<number> } | null = null;
+  private snap: { blocks: Map<Block, { ci: number; col: number; row: number }>; heroRows: Map<number, number>; heroHp: Map<number, number>; alive: Set<number> } | null = null;
+  private levelIndex = -1; // -1 = quick battle
+  private level: CampaignLevel | null = null;
+  private superArmed = false;
+  private superBtn!: ReturnType<typeof addButton>;
+  private windText!: Phaser.GameObjects.Text;
+  private pausedFrom: Phase = 'aim';
   private blockFall = new Map<Block, { off: number; v: number; ci: number; col: number; row: number }>();
   private heroFall = new Map<number, { off: number; v: number }>();
   private overlay: Phaser.GameObjects.GameObject[] = [];
@@ -50,7 +72,13 @@ export class BattleScene extends Phaser.Scene {
 
   constructor() { super('Battle'); }
 
+  init(data: { level?: number }) {
+    this.levelIndex = data.level ?? -1;
+    this.level = LEVELS[this.levelIndex] ?? null;
+  }
+
   create() {
+    this.superArmed = false;
     this.particles = [];
     this.blockFall = new Map();
     this.heroFall = new Map();
@@ -61,6 +89,9 @@ export class BattleScene extends Phaser.Scene {
     this.projImg = null;
     this.lastDust = 0;
     this.chipTexts = [];
+    this.heroImgs = new Map();
+    this.integrity = [];
+    this.lastBanner = '';
     this.proj = null;
     this.trail = [];
     this.dragging = false;
@@ -81,40 +112,77 @@ export class BattleScene extends Phaser.Scene {
       { id: 'demolition' as const, title: 'DEMOLITION EXPERT', description: 'Destroy at least 12 enemy blocks', reward: 45 }
     ];
     this.challenge = challenges[Math.abs(seed) % challenges.length];
-    this.state = createBattle(seed, [
-      save.crew.map(kind => ({ kind, level: save.levels[kind] })),
-      enemyKinds.map(kind => ({ kind, level: avg }))
-    ], save.layout, { armor: armorMul(save), budget: budgetFor(save) });
+    const lv = this.level;
+    if (lv) this.difficulty = lv.difficulty;
+    const enemy = lv
+      ? lv.crew.map(kind => ({ kind, level: lv.enemyLevel }))
+      : enemyKinds.map(kind => ({ kind, level: avg }));
+    this.state = createBattle(seed, [save.crew.map(kind => ({ kind, level: save.levels[kind] })), enemy], save.layout, {
+      armor: armorMul(save), budget: budgetFor(save),
+      windMax: lv ? lv.wind : QUICK_WIND, barrels: lv ? lv.barrels : QUICK_BARRELS,
+      enemyLayout: lv?.layout, enemyArmor: lv?.armor
+    });
     this.selected = this.state.heroes.find(h => h.side === 0 && !HERO_DEFS[h.kind].support)?.id ?? 0;
     this.phase = 'intro';
 
-    this.drawBackground();
+    setupCamera(this);
+    drawBackdrop(this);
     this.gfx = this.add.graphics().setDepth(2);
     for (let i = 0; i < 4; i++) this.wheelImgs.push(this.add.image(0, 0, 'wheel').setDisplaySize(30, 31).setDepth(3));
-    this.banner = addText(this, WORLD_W / 2, 28, '', 30, '#fff7e0', true).setShadow(0, 3, '#00000088', 0, false, true).setDepth(6);
-    this.hint = addText(this, WORLD_W / 2, 62, '', 16, '#fff7e0').setAlpha(0.9).setDepth(6);
-    this.challengeText = addText(this, WORLD_W / 2, 91, '', 15, '#ffe08a', true).setDepth(6);
+    for (const h of this.state.heroes) {
+      this.heroImgs.set(h.id, this.add.image(0, 0, heroKey(h.kind)).setDisplaySize(HERO_SIZE, HERO_SIZE).setFlipX(h.side === 1).setDepth(2.5));
+    }
+    this.overGfx = this.add.graphics().setDepth(2.8);
+
+    // static HUD plates
+    const plates = this.add.graphics().setDepth(5);
+    addPanel(this, 128, 30, 236, 46, { g: plates, alpha: 0.82 });
+    addPanel(this, 780, 30, 236, 46, { g: plates, alpha: 0.82 });
+    addPanel(this, WORLD_W / 2, 92, 600, 28, { g: plates, alpha: 0.72, radius: 14 });
+    addPanel(this, WORLD_W / 2, 122, 190, 24, { g: plates, alpha: 0.72, radius: 12 });
+    plates.fillStyle(0x14213a, 0.96).fillRect(0, HUD_Y, WORLD_W, WORLD_H - HUD_Y);
+    plates.fillStyle(0x4a6392).fillRect(0, HUD_Y, WORLD_W, 2);
+    addText(this, 22, 19, 'YOUR CASTLE', 12, '#9fd0ff', true).setOrigin(0, 0.5).setDepth(6);
+    addText(this, 886, 19, 'ENEMY CASTLE', 12, '#ffb3a1', true).setOrigin(1, 0.5).setDepth(6);
+    this.integrity = [
+      addText(this, 234, 19, '', 12, '#fff', true).setOrigin(1, 0.5).setDepth(6),
+      addText(this, 674, 19, '', 12, '#fff', true).setOrigin(0, 0.5).setDepth(6)
+    ];
+    this.hud = this.add.graphics().setDepth(5.5);
+
+    this.banner = addTitle(this, WORLD_W / 2, 42, '', 32).setDepth(6);
+    this.hint = addText(this, WORLD_W / 2, 464, '', 15, '#fff', true).setStroke('#16233b', 4).setDepth(6);
+    this.challengeText = addText(this, WORLD_W / 2, 92, '', 13, GOLD, true).setDepth(6);
+    this.windText = addText(this, WORLD_W / 2, 122, '', 13, '#e6f0ff', true).setDepth(6);
+    this.aimText = addText(this, 0, 0, '', 14, '#fff', true).setStroke('#16233b', 5).setDepth(6);
 
     // hero chips (player side)
     this.state.heroes.filter(h => h.side === 0).forEach((h, i) => {
-      const t = this.add.text(24 + i * 132 + 36, 505, '', { fontFamily: FONT, fontSize: '14px', color: '#fff', fontStyle: 'bold' }).setOrigin(0, 0.5).setDepth(6);
-      this.chipTexts.push(t);
-      const zone = this.add.zone(24 + i * 132 + 60, 505, 124, 36).setInteractive();
+      const x = 10 + i * (CHIP_W + 8);
+      this.add.image(x + 26, 509, heroKey(h.kind)).setDisplaySize(44, 44).setDepth(6);
+      this.chipTexts.push(addText(this, x + 52, 501, '', 13, '#fff', true).setOrigin(0, 0.5).setDepth(6));
+      const zone = this.add.zone(x + CHIP_W / 2, 509, CHIP_W, 52).setInteractive({ useHandCursor: true });
       zone.on('pointerdown', (_p: Phaser.Input.Pointer, _lx: number, _ly: number, ev: Phaser.Types.Input.EventData) => {
         ev.stopPropagation();
-        if (this.phase === 'aim' && h.alive) this.selected = h.id;
+        this.select(h);
       });
     });
 
-    this.useBtn = addButton(this, WORLD_W - 110, 500, 180, 44, 'USE ABILITY', () => this.useAbility(), 0x58b368);
+    this.useBtn = addButton(this, WORLD_W - 112, 509, 200, 48, 'USE ABILITY', () => this.useAbility(), 0x45a35a);
     this.useBtn.container.setVisible(false).setDepth(6);
-    addButton(this, WORLD_W - 34, 28, 48, 40, 'II', () => this.scene.start('Menu'), 0x44566f).container.setDepth(6);
-    addMuteButton(this, WORLD_W - 84, 70, 112, 30).container.setDepth(6);
+    this.superBtn = addButton(this, 598, 509, 206, 48, 'SUPER 0%', () => { this.superArmed = !this.superArmed; }, 0x8a4fd0);
+    this.superBtn.container.setDepth(6);
+    addButton(this, WORLD_W - 32, 30, 46, 46, 'II', () => this.pause(), 0x44618f).container.setDepth(6);
+
+    const keys = this.input.keyboard;
+    keys?.on('keydown-ESC', () => { if (this.phase === 'paused') this.resume(); else this.pause(); });
+    ['ONE', 'TWO', 'THREE'].forEach((name, i) => keys?.on(`keydown-${name}`, () => this.select(this.state.heroes.filter(h => h.side === 0)[i])));
 
     this.input.on('pointerdown', this.onDown, this);
     this.input.on('pointermove', this.onMove, this);
     this.input.on('pointerup', this.onUp, this);
     this.events.once('shutdown', () => {
+      keys?.removeAllListeners();
       this.input.off('pointerdown', this.onDown, this);
       this.input.off('pointermove', this.onMove, this);
       this.input.off('pointerup', this.onUp, this);
@@ -126,11 +194,15 @@ export class BattleScene extends Phaser.Scene {
     return this.state.heroes.find(h => h.id === this.selected)!;
   }
 
+  private select(h: Hero) {
+    if (this.phase === 'aim' && h.alive) this.selected = h.id;
+  }
+
   private onDown(p: Phaser.Input.Pointer) {
     if (this.phase !== 'aim') return;
-    if (p.y > 480) return; // chip bar area
+    if (p.worldY > HUD_Y) return; // command bar
     const h = this.selectedHero();
-    if (!h.alive || HERO_DEFS[h.kind].support) return;
+    if (!canShoot(this.state, h)) return;
     this.dragging = true;
     this.updateAim(p);
   }
@@ -142,7 +214,7 @@ export class BattleScene extends Phaser.Scene {
   private onUp() {
     if (!this.dragging) return;
     this.dragging = false;
-    if (this.phase === 'aim' && this.aim) this.fire({ heroId: this.selected, angle: this.aim.angle, power: this.aim.power });
+    if (this.phase === 'aim' && this.aim) this.fire({ heroId: this.selected, angle: this.aim.angle, power: this.aim.power, super: this.superArmed });
     this.aim = null;
   }
 
@@ -162,9 +234,44 @@ export class BattleScene extends Phaser.Scene {
     if (this.phase !== 'aim') return;
     const h = this.selectedHero();
     if (!h.alive || !HERO_DEFS[h.kind].support) return;
+    this.snapshotBlocks();
     const events = useSupport(this.state, h.id);
     this.spawnImpacts(events);
     this.afterAction();
+  }
+
+  // ---------- pause ----------
+  private pause() {
+    if (this.phase === 'paused' || this.phase === 'over') return;
+    this.pausedFrom = this.phase;
+    this.phase = 'paused';
+    this.dragging = false;
+    this.aim = null;
+    this.tweens.pauseAll();
+    const forfeit = !this.level && this.state.turnCount > 0;
+    const dim = this.add.rectangle(WORLD_W / 2, WORLD_H / 2, WORLD_W, WORLD_H, 0x000000, 0.65).setInteractive();
+    const card = addPanel(this, WORLD_W / 2, 276, 380, 320, { radius: 22 });
+    const title = addTitle(this, WORLD_W / 2, 160, 'PAUSED', 44);
+    const resume = addButton(this, WORLD_W / 2, 232, 280, 54, 'RESUME', () => this.resume(), 0x58b368);
+    const quit = addButton(this, WORLD_W / 2, this.sys.game.device.fullscreen.available ? 408 : 356, 280, 46, forfeit ? 'FORFEIT  (-15)' : 'QUIT', () => {
+      if (forfeit) {
+        const s = loadSave();
+        s.trophies = Math.max(0, s.trophies - 15);
+        writeSave(s);
+      }
+      this.scene.start(this.level ? 'Campaign' : 'Menu');
+    }, 0x44566f);
+    const sound = addMuteButton(this, WORLD_W / 2, 296, 280, 46);
+    const full = addFullscreenButton(this, WORLD_W / 2, 356, 280, 40);
+    this.overlay = [dim, card, title, resume.container, sound.container, quit.container, ...(full ? [full.container] : [])];
+    this.overlay.forEach((o, i) => (o as Phaser.GameObjects.Container).setDepth(i === 0 ? 100 : 101));
+  }
+
+  private resume() {
+    this.overlay.forEach(o => o.destroy());
+    this.overlay = [];
+    this.tweens.resumeAll();
+    this.phase = this.pausedFrom;
   }
 
   // ---------- turn flow ----------
@@ -179,6 +286,10 @@ export class BattleScene extends Phaser.Scene {
       ? this.add.image(p.x, p.y, 'barrel').setDisplaySize(21, 26)
       : this.add.image(p.x, p.y, 'cannonball').setDisplaySize(15, 15);
     this.projImg.setDepth(3);
+    if (p.super) {
+      this.projImg.setScale(this.projImg.scaleX * 1.6, this.projImg.scaleY * 1.6).setTint(0xffd36a);
+      this.superArmed = false;
+    }
     Sfx.fire();
     this.snapshotBlocks();
     this.phase = 'flying';
@@ -213,34 +324,56 @@ export class BattleScene extends Phaser.Scene {
     this.phase = 'over';
     const won = this.state.winner === 0;
     const save = loadSave();
-    const trophyDelta = won ? 30 : -15;
     const enemyBlocksDestroyed = this.state.initialBlocks[1] - countBlocks(this.state.castles[1]);
     const survivors = this.state.heroes.filter(h => h.side === 0 && h.alive).length;
-    const challengeComplete = won && (
-      (this.challenge.id === 'swift' && this.state.turnCount <= 8) ||
-      (this.challenge.id === 'guardian' && survivors >= 2) ||
-      (this.challenge.id === 'demolition' && enemyBlocksDestroyed >= 12)
-    );
-    const challengeBonus = challengeComplete ? this.challenge.reward : 0;
-    const coins = (won ? 60 : 20) + challengeBonus;
+    let trophyDelta = 0;
+    let coins = won ? 60 : 20;
+    let note: string;
+    let good = false;
+    let stars = 0;
+    if (this.level) {
+      stars = starsFor(won, survivors, this.state.turnCount, this.level.par);
+      const best = save.stars[this.levelIndex] ?? 0;
+      const bonus = Math.max(0, stars - best) * STAR_REWARD;
+      if (stars > best) save.stars[this.levelIndex] = stars;
+      coins += bonus;
+      good = bonus > 0;
+      note = !won ? 'WIN TO UNLOCK THE NEXT SIEGE'
+        : bonus ? `NEW STARS  +${bonus} COINS` : `Stars: win, keep 2 heroes alive, win within ${this.level.par} shots`;
+    } else {
+      trophyDelta = won ? 30 : -15;
+      good = won && (
+        (this.challenge.id === 'swift' && this.state.turnCount <= 8) ||
+        (this.challenge.id === 'guardian' && survivors >= 2) ||
+        (this.challenge.id === 'demolition' && enemyBlocksDestroyed >= 12)
+      );
+      if (good) coins += this.challenge.reward;
+      note = good ? `CHALLENGE COMPLETE  +${this.challenge.reward} COINS` : won ? 'CHALLENGE NOT COMPLETED' : 'TRY THE CHALLENGE NEXT TIME';
+    }
     save.trophies = Math.max(0, save.trophies + trophyDelta);
     save.coins += coins;
     writeSave(save);
 
     if (won) Sfx.win(); else Sfx.lose();
-    const dim = this.add.rectangle(WORLD_W / 2, WORLD_H / 2, WORLD_W, WORLD_H, 0x000000, 0.55);
+    const dim = this.add.rectangle(WORLD_W / 2, WORLD_H / 2, WORLD_W, WORLD_H, 0x0b1426, 0.7);
+    const card = addPanel(this, WORLD_W / 2, 296, 620, 400, { radius: 24 });
     const emblem = this.add.image(WORLD_W / 2, 78, won ? 'medal' : 'stone_cracked').setDisplaySize(won ? 108 : 96, won ? 106 : 90);
-    const title = addText(this, WORLD_W / 2, 180, won ? 'VICTORY!' : 'DEFEAT', 72, won ? '#f3a712' : '#e4572e', true);
-    const trophyStat = addStat(this, WORLD_W / 2 - 110, 252, 'medal', `${trophyDelta >= 0 ? '+' : ''}${trophyDelta}`, '#fff', 28, 36);
+    const title = addTitle(this, WORLD_W / 2, 180, won ? 'VICTORY!' : 'DEFEAT', 66, won ? GOLD : '#ff7b5c');
+    const reward = this.level
+      ? addText(this, WORLD_W / 2 - 110, 252, '\u2605'.repeat(stars) + '\u2606'.repeat(3 - stars), 40, '#f3a712', true)
+      : addStat(this, WORLD_W / 2 - 110, 252, 'medal', `${trophyDelta >= 0 ? '+' : ''}${trophyDelta}`, '#fff', 28, 36);
     const coinStat = addStat(this, WORLD_W / 2 + 110, 252, 'coins', `+${coins}`, '#fff', 28, 36);
-    const sub = this.add.container(0, 0, [trophyStat, coinStat]);
-    const challengeResult = addText(this, WORLD_W / 2, 302, challengeComplete ? `CHALLENGE COMPLETE  +${challengeBonus} COINS` : won ? 'CHALLENGE NOT COMPLETED' : 'TRY THE CHALLENGE NEXT TIME', 18, challengeComplete ? '#7be495' : '#ffe08a', true);
-    const again = addButton(this, WORLD_W / 2 - 130, 370, 220, 54, 'REMATCH', () => this.scene.restart(), 0xe4572e);
-    const crew = addButton(this, WORLD_W / 2 + 130, 370, 220, 54, 'CREW', () => this.scene.start('Crew'), 0x4c8fd6);
+    const result = addText(this, WORLD_W / 2, 302, note, 18, good ? '#7be495' : '#ffe08a', true);
+    const next = this.level && won && this.levelIndex + 1 < LEVELS.length;
+    const again = addButton(this, WORLD_W / 2 - 130, 370, 220, 54, next ? 'NEXT SIEGE' : 'REMATCH',
+      () => this.scene.restart({ level: next ? this.levelIndex + 1 : this.levelIndex }), 0xe4572e);
+    const crew = addButton(this, WORLD_W / 2 + 130, 370, 220, 54, this.level ? 'MAP' : 'CREW',
+      () => this.scene.start(this.level ? 'Campaign' : 'Crew'), 0x4c8fd6);
     const menu = addButton(this, WORLD_W / 2, 448, 220, 44, 'MENU', () => this.scene.start('Menu'), 0x44566f);
-    this.overlay.push(dim, emblem, title, sub, challengeResult, again.container, crew.container, menu.container);
-    dim.setDepth(100); emblem.setDepth(101); title.setDepth(101); sub.setDepth(101);
-    challengeResult.setDepth(101); again.container.setDepth(101); crew.container.setDepth(101); menu.container.setDepth(101);
+    [dim, card, emblem, title, reward, coinStat, result, again.container, crew.container, menu.container]
+      .forEach((o, i) => { o.setDepth(i === 0 ? 100 : 101); this.overlay.push(o); });
+    emblem.setDepth(102);
+    this.tweens.add({ targets: emblem, scale: { from: 0, to: emblem.scale }, duration: 450, ease: 'Back.easeOut' });
   }
 
   // ---------- effects ----------
@@ -250,6 +383,7 @@ export class BattleScene extends Phaser.Scene {
     this.snap = {
       blocks,
       heroRows: new Map(this.state.heroes.map(h => [h.id, h.row])),
+      heroHp: new Map(this.state.heroes.map(h => [h.id, h.hp])),
       alive: new Set(this.state.heroes.filter(h => h.alive).map(h => h.id))
     };
   }
@@ -264,7 +398,7 @@ export class BattleScene extends Phaser.Scene {
       const cur = now.get(blk);
       const c = this.state.castles[old.ci];
       if (!cur) {
-        this.burst(c.x + old.col * CELL + CELL / 2, castleTop() + old.row * CELL + CELL / 2, 5, blk.material === 'stone' ? 0x8d90a6 : 0xb4793c, 140);
+        this.burst(c.x + old.col * CELL + CELL / 2, castleTop() + old.row * CELL + CELL / 2, 5, blk.material === 'stone' ? 0x8d90a6 : blk.material === 'tnt' ? 0xe4572e : 0xb4793c, 140);
       } else if (cur.row > old.row) {
         this.blockFall.set(blk, { off: -(cur.row - old.row) * CELL, v: 0, ci: cur.ci, col: cur.col, row: cur.row });
       }
@@ -272,6 +406,9 @@ export class BattleScene extends Phaser.Scene {
     for (const h of this.state.heroes) {
       const old = snap.heroRows.get(h.id);
       if (old === undefined) continue;
+      const delta = Math.round(h.hp - snap.heroHp.get(h.id)!);
+      const at = heroPos(this.state, h);
+      if (delta !== 0) this.floatText({ x: at.x, y: at.y - (h.id % 2) * 20 }, delta > 0 ? `+${delta}` : snap.alive.has(h.id) && !h.alive ? 'K.O.!' : `${delta}`, delta > 0 ? '#7be495' : '#ff8a7a');
       if (snap.alive.has(h.id) && !h.alive) {
         const p = heroPos(this.state, h);
         this.burst(p.x, p.y, 14, HERO_DEFS[h.kind].color, 200);
@@ -289,6 +426,11 @@ export class BattleScene extends Phaser.Scene {
     im.setScale(base * from).setAngle(Phaser.Math.Between(-12, 12));
     this.tweens.add({ targets: im, scale: base, duration: ms, ease: 'Quad.easeOut' });
     this.tweens.add({ targets: im, alpha: 0, duration: ms * 0.6, delay: ms * 0.4, ease: 'Quad.easeIn', onComplete: () => im.destroy() });
+  }
+
+  private floatText(at: { x: number; y: number }, text: string, color: string) {
+    const t = addText(this, at.x, at.y - 30, text, 20, color, true).setStroke('#1b2a41', 5).setDepth(5);
+    this.tweens.add({ targets: t, y: at.y - 74, alpha: 0, duration: 1100, ease: 'Quad.easeIn', onComplete: () => t.destroy() });
   }
 
   private burst(x: number, y: number, n: number, color: number, speed: number) {
@@ -323,6 +465,7 @@ export class BattleScene extends Phaser.Scene {
 
   // ---------- loop ----------
   update(_t: number, delta: number) {
+    if (this.phase === 'paused') return;
     const dt = Math.min(delta, 33) / 1000;
 
     if (this.phase === 'intro') {
@@ -368,35 +511,43 @@ export class BattleScene extends Phaser.Scene {
 
   private updateUi() {
     const myTurn = this.phase === 'aim' || (this.phase === 'flying' && this.state.turn === 0);
-    this.banner.setText(this.phase === 'over' ? '' : this.phase === 'intro' ? 'GET READY' : myTurn ? 'YOUR TURN' : 'ENEMY TURN');
-    this.banner.setColor(myTurn ? '#fff7e0' : '#ffb3a1');
+    const banner = this.phase === 'over' ? '' : this.phase === 'intro' ? 'GET READY' : myTurn ? 'YOUR TURN' : 'ENEMY TURN';
+    if (banner !== this.lastBanner) {
+      this.lastBanner = banner;
+      this.banner.setText(banner).setColor(myTurn ? '#fff4dc' : '#ffa48f');
+      this.tweens.add({ targets: this.banner, scale: { from: 1.35, to: 1 }, duration: 260, ease: 'Back.easeOut' });
+    }
     const sel = this.selectedHero();
     const support = HERO_DEFS[sel.kind].support;
-    this.hint.setText(this.phase === 'aim' ? (support ? `${HERO_DEFS[sel.kind].name}: tap USE ABILITY` : 'Pull back from your castle to aim, release to fire') : '');
-    const destroyed = this.state.initialBlocks[1] - countBlocks(this.state.castles[1]);
+    const shooting = canShoot(this.state, sel);
+    this.hint.setText(this.phase !== 'aim' ? ''
+      : !support ? 'Pull back from your castle to aim, release to fire'
+      : shooting ? `${HERO_DEFS[sel.kind].name}: last stand! Use the ability or aim and fire`
+      : `${HERO_DEFS[sel.kind].name}: tap USE ABILITY`);
     const alive = this.state.heroes.filter(h => h.side === 0 && h.alive).length;
-    const progress = this.challenge.id === 'swift' ? `${this.state.turnCount}/8 turns` : this.challenge.id === 'guardian' ? `${alive}/3 heroes alive` : `${destroyed}/12 blocks destroyed`;
-    this.challengeText.setText(`CHALLENGE: ${this.challenge.title} — ${this.challenge.description}  [${progress}]`);
+    if (this.level) {
+      this.challengeText.setText(`SIEGE ${this.levelIndex + 1}  ${this.level.name}     \u2605 Win    \u2605 Keep 2 alive (${alive})    \u2605 Shots ${playerShots(this.state.turnCount)}/${this.level.par}`);
+    } else {
+      const destroyed = this.state.initialBlocks[1] - countBlocks(this.state.castles[1]);
+      const progress = this.challenge.id === 'swift' ? `${this.state.turnCount}/8 turns` : this.challenge.id === 'guardian' ? `${alive}/3 heroes alive` : `${destroyed}/12 blocks destroyed`;
+      this.challengeText.setText(`${this.challenge.title}: ${this.challenge.description}  (${progress})`);
+    }
+    const wind = this.state.wind;
+    const arrows = (wind > 0 ? '\u25b6' : '\u25c0').repeat(Math.ceil(Math.abs(wind) / 30));
+    this.windText.setText(wind === 0 ? 'WIND: CALM' : `WIND ${arrows} ${Math.abs(wind)}`);
     this.useBtn.container.setVisible(this.phase === 'aim' && !!support && sel.alive);
+    const charge = this.state.charge[0];
+    const ready = charge >= CHARGE_FULL && this.phase === 'aim' && shooting;
+    if (charge < CHARGE_FULL) this.superArmed = false;
+    this.superBtn.setEnabled(ready);
+    this.superBtn.setLabel(charge < CHARGE_FULL ? `SUPER ${Math.floor(charge)}%` : this.superArmed ? 'SUPER ARMED!' : 'SUPER READY');
     this.state.heroes.filter(h => h.side === 0).forEach((h, i) => {
-      this.chipTexts[i].setText(`${HERO_DEFS[h.kind].name}\n${Math.ceil(h.hp)} HP`).setAlpha(h.alive ? 1 : 0.35);
+      const label = `${HERO_DEFS[h.kind].name}\n`;
+      this.chipTexts[i].setText(label + (h.alive ? `${Math.ceil(h.hp)} HP` : 'K.O.')).setAlpha(h.alive ? 1 : 0.45);
     });
   }
 
   // ---------- drawing ----------
-  private drawBackground() {
-    const g = this.add.graphics();
-    g.fillGradientStyle(0x2f6fa8, 0x2f6fa8, 0xf2c78a, 0xf2c78a, 1);
-    g.fillRect(0, 0, WORLD_W, GROUND_Y);
-    g.fillStyle(0xffffff, 0.35);
-    for (const [x, y, r] of [[150, 110, 34], [190, 100, 28], [520, 80, 36], [560, 92, 26], [800, 130, 32]]) g.fillCircle(x, y, r);
-    g.fillStyle(0x6c9a5f).fillCircle(240, GROUND_Y + 30, 150).fillCircle(700, GROUND_Y + 40, 200);
-    g.fillStyle(0x4a7c3f).fillRect(0, GROUND_Y, WORLD_W, WORLD_H - GROUND_Y);
-    g.fillStyle(0x3b6332).fillRect(0, GROUND_Y, WORLD_W, 8);
-    g.fillStyle(0x1b2a41, 0.85).fillRect(0, 484, WORLD_W, 56);
-    g.setDepth(-10);
-  }
-
   private draw() {
     const g = this.gfx;
     g.clear();
@@ -406,27 +557,43 @@ export class BattleScene extends Phaser.Scene {
     const used = new Set<Block>();
     this.state.castles.forEach((_c, i) => this.drawCastle(g, i, offs[i], used));
     for (const [blk, img] of this.blockImgs) if (!used.has(blk)) { img.destroy(); this.blockImgs.delete(blk); }
-    for (const h of this.state.heroes) if (h.alive) this.drawHero(g, h, offs[h.side]);
+    this.overGfx.clear();
+    for (const h of this.state.heroes) this.drawHero(h, offs[h.side]);
 
     // selection marker
     if (this.phase === 'aim') {
       const h = this.selectedHero();
       if (h.alive) {
         const p = heroPos(this.state, h);
-        g.lineStyle(3, 0xfff7e0, 0.9).strokeCircle(p.x, p.y + (this.heroFall.get(h.id)?.off ?? 0), 17);
+        const pulse = Math.sin(this.time.now / 180) * 1.5;
+        this.overGfx.lineStyle(2.5, 0xffe27a, 1).strokeCircle(p.x, p.y + (this.heroFall.get(h.id)?.off ?? 0), 18 + pulse);
+        if (!this.dragging && this.state.turnCount === 0 && this.levelIndex <= 0 && canShoot(this.state, h)) this.drawPullHint(p);
       }
     }
 
     // aim preview
+    let readout = '';
     if (this.phase === 'aim' && this.dragging && this.aim) {
       const h = this.selectedHero();
       const hp = heroPos(this.state, h);
-      g.lineStyle(4, 0xfff7e0, 0.7).lineBetween(hp.x, hp.y, this.pointer.x, this.pointer.y);
-      const shot: Shot = { heroId: h.id, angle: this.aim.angle, power: this.aim.power };
-      const { path } = traceShot(this.state, shot, 140);
-      path.forEach((pt, i) => { if (i % 2 === 0) g.fillStyle(0xffffff, 1 - i / path.length * 0.8).fillCircle(pt.x, pt.y, 3); });
-      g.lineStyle(3, 0xf3a712, 1).strokeCircle(hp.x, hp.y, 20 + this.aim.power * 16);
+      const o = this.overGfx;
+      o.lineStyle(4, 0xfff7e0, 0.7).lineBetween(hp.x, hp.y, this.pointer.x, this.pointer.y);
+      o.fillStyle(0xfff7e0, 0.9).fillCircle(this.pointer.x, this.pointer.y, 7);
+      const shot: Shot = { heroId: h.id, angle: this.aim.angle, power: this.aim.power, super: this.superArmed };
+      const guide = this.level && this.levelIndex < 3 ? GUIDE_LONG : GUIDE_SHORT;
+      const path = traceShot(this.state, shot, 140).path.slice(0, guide);
+      path.forEach((pt, i) => {
+        if (i % 2) return;
+        const a = 1 - i / path.length * 0.75;
+        o.fillStyle(0x16233b, a * 0.6).fillCircle(pt.x, pt.y, 4.5);
+        o.fillStyle(this.superArmed ? 0xffd36a : 0xffffff, a).fillCircle(pt.x, pt.y, 3);
+      });
+      const power = this.aim.power;
+      o.lineStyle(4, power > 0.8 ? 0xff6a45 : 0xffc53d, 1).beginPath().arc(hp.x, hp.y, 25, -Math.PI / 2, -Math.PI / 2 + power * Math.PI * 2).strokePath();
+      readout = `${Math.round(Phaser.Math.RadToDeg(this.aim.angle))}\u00b0   ${Math.round(power * 100)}%`;
+      this.aimText.setPosition(hp.x, hp.y - 46);
     }
+    this.aimText.setText(readout);
 
     // projectile + trail
     this.trail.forEach((pt, i) => g.fillStyle(0xffe08a, i / this.trail.length * 0.6).fillCircle(pt.x, pt.y, 2 + i / 8));
@@ -441,8 +608,21 @@ export class BattleScene extends Phaser.Scene {
       g.fillStyle(p.color, Math.max(0, p.life / p.max)).fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
     }
 
-    this.drawChips(g);
-    this.drawProgress(g);
+    this.hud.clear();
+    this.drawChips(this.hud);
+    this.drawProgress(this.hud);
+    this.drawSuper(this.hud);
+  }
+
+  /** Looping "drag backwards" gesture for the very first shot. */
+  private drawPullHint(from: { x: number; y: number }) {
+    const t = (this.time.now % 1400) / 1400;
+    const k = Math.min(1, t * 1.4);
+    const x = from.x - 70 * k, y = from.y + 56 * k;
+    const a = t > 0.85 ? (1 - t) / 0.15 : 1;
+    this.overGfx.lineStyle(3, 0xffffff, 0.5 * a).lineBetween(from.x, from.y, x, y);
+    this.overGfx.fillStyle(0xffffff, 0.85 * a).fillCircle(x, y, 9);
+    this.overGfx.lineStyle(2, 0x16233b, 0.8 * a).strokeCircle(x, y, 9);
   }
 
   private drawCastle(g: Phaser.GameObjects.Graphics, i: number, ox: number, used: Set<Block>) {
@@ -455,13 +635,14 @@ export class BattleScene extends Phaser.Scene {
         if (!b) continue;
         used.add(b);
         const ratio = Math.max(0, b.hp / b.maxHp);
-        const key = (b.material === 'stone' ? 'stone' : 'crate') + (ratio < 0.5 ? (b.material === 'stone' ? '_cracked' : '_broken') : '');
+        const key = b.material === 'tnt' ? 'barrel'
+          : (b.material === 'stone' ? 'stone' : 'crate') + (ratio < 0.5 ? (b.material === 'stone' ? '_cracked' : '_broken') : '');
         let img = this.blockImgs.get(b);
         if (!img) { img = this.add.image(0, 0, key).setDepth(1); this.blockImgs.set(b, img); }
         if (img.texture.key !== key) img.setTexture(key);
         img.setDisplaySize(CELL + 2, CELL + 2);
         img.setPosition(c.x + col * CELL + ox + CELL / 2, top + r * CELL + (this.blockFall.get(b)?.off ?? 0) + CELL / 2);
-        img.setTint(ratio < 0.25 ? 0xb8b8b8 : 0xffffff);
+        img.setTint(b.material === 'tnt' ? 0xff9a7a : ratio < 0.25 ? 0xb8b8b8 : 0xffffff);
       }
     }
     // chassis + wheels
@@ -477,40 +658,47 @@ export class BattleScene extends Phaser.Scene {
     g.fillStyle(i === 0 ? 0x4c8fd6 : 0xe4572e).fillTriangle(cx + width / 2, top - 34, cx + width / 2 + (i === 0 ? 22 : -22), top - 27, cx + width / 2, top - 20);
   }
 
-  private drawHero(g: Phaser.GameObjects.Graphics, h: Hero, ox: number) {
+  private drawHero(h: Hero, ox: number) {
+    const img = this.heroImgs.get(h.id)!.setVisible(h.alive);
+    if (!h.alive) return;
     const p = heroPos(this.state, h);
-    const def = HERO_DEFS[h.kind];
     const x = p.x + ox, y = p.y + (this.heroFall.get(h.id)?.off ?? 0);
-    g.fillStyle(def.color).fillCircle(x, y, 11);
-    g.lineStyle(2, 0xffffff, 0.8).strokeCircle(x, y, 11);
-    // face toward enemy
-    const dir = h.side === 0 ? 1 : -1;
-    g.fillStyle(0xffffff).fillCircle(x + 3 * dir, y - 2, 3);
-    g.fillStyle(0x111111).fillCircle(x + 4 * dir, y - 2, 1.5);
-    if (h.buff > 1) g.lineStyle(2, 0xf3a712).strokeCircle(x, y, 15);
-    // hp bar
-    const w = 26, ratio = Math.max(0, h.hp / h.maxHp);
-    g.fillStyle(0x000000, 0.6).fillRect(x - w / 2, y - 22, w, 5);
-    g.fillStyle(ratio > 0.5 ? 0x58b368 : ratio > 0.25 ? 0xf3a712 : 0xe4572e).fillRect(x - w / 2 + 1, y - 21, (w - 2) * ratio, 3);
+    const bob = Math.sin(this.time.now / 320 + h.id) * 0.8;
+    img.setPosition(x, y - 2 + bob);
+    const g = this.overGfx;
+    if (h.buff > 1) g.lineStyle(2.5, 0xffc53d).strokeCircle(x, y, 16);
+    const w = 28, ratio = Math.max(0, h.hp / h.maxHp);
+    g.fillStyle(0x0b1426, 0.85).fillRoundedRect(x - w / 2, y - 26, w, 6, 3);
+    g.fillStyle(ratio > 0.5 ? 0x62d070 : ratio > 0.25 ? 0xffc53d : 0xff6a45).fillRoundedRect(x - w / 2 + 1, y - 25, Math.max(4, (w - 2) * ratio), 4, 2);
   }
 
   private drawChips(g: Phaser.GameObjects.Graphics) {
     this.state.heroes.filter(h => h.side === 0).forEach((h, i) => {
-      const x = 24 + i * 132, y = 487;
+      const x = 10 + i * (CHIP_W + 8), y = 483;
       const sel = h.id === this.selected && this.phase === 'aim';
-      g.fillStyle(sel ? 0x3a5a86 : 0x2a3f5f).fillRoundedRect(x, y, 124, 36, 6);
-      g.lineStyle(2, sel ? 0xf3a712 : 0x44566f).strokeRoundedRect(x, y, 124, 36, 6);
-      g.fillStyle(HERO_DEFS[h.kind].color, h.alive ? 1 : 0.3).fillRoundedRect(x + 4, y + 4, 22, 28, 4);
+      g.fillStyle(sel ? 0x34598f : 0x22365a).fillRoundedRect(x, y, CHIP_W, 52, 10);
+      g.lineStyle(sel ? 3 : 1.5, sel ? 0xffc53d : 0x4a6392).strokeRoundedRect(x, y, CHIP_W, 52, 10);
+      g.fillStyle(HERO_DEFS[h.kind].color, h.alive ? 0.35 : 0.12).fillCircle(x + 26, y + 26, 21);
+      const ratio = Math.max(0, h.hp / h.maxHp);
+      g.fillStyle(0x0b1426).fillRoundedRect(x + 52, y + 38, 88, 7, 3);
+      if (ratio > 0) g.fillStyle(ratio > 0.5 ? 0x62d070 : ratio > 0.25 ? 0xffc53d : 0xff6a45).fillRoundedRect(x + 52, y + 38, Math.max(6, 88 * ratio), 7, 3);
     });
   }
 
   private drawProgress(g: Phaser.GameObjects.Graphics) {
-    // castle integrity bars at the top corners
-    const bars: [number, number][] = [[24, 0], [WORLD_W - 24 - 200, 1]];
-    for (const [x, side] of bars) {
-      const left = countBlocks(this.state.castles[side]) / this.state.initialBlocks[side];
-      g.fillStyle(0x000000, 0.5).fillRect(x, 14, 200, 12);
-      g.fillStyle(side === 0 ? 0x4c8fd6 : 0xe4572e).fillRect(x + 2, 16, 196 * Math.min(1, left), 8);
-    }
+    // castle integrity: a castle falls at 20% of its blocks
+    [22, 674].forEach((x, side) => {
+      const left = Math.min(1, countBlocks(this.state.castles[side]) / this.state.initialBlocks[side]);
+      g.fillStyle(0x0b1426).fillRoundedRect(x, 31, 212, 13, 6);
+      if (left > 0) g.fillStyle(side === 0 ? 0x4c9cf0 : 0xff6a45).fillRoundedRect(x + 2, 33, Math.max(8, 208 * left), 9, 4);
+      g.fillStyle(0xffffff, 0.8).fillRect(x + 2 + 208 * 0.2, 31, 2, 13);
+      this.integrity[side].setText(`${Math.round(left * 100)}%`);
+    });
+  }
+
+  private drawSuper(g: Phaser.GameObjects.Graphics) {
+    const ratio = this.state.charge[0] / CHARGE_FULL;
+    g.fillStyle(0x0b1426).fillRoundedRect(495, 537 - 4, 206, 5, 2);
+    if (ratio > 0) g.fillStyle(ratio >= 1 ? 0xffc53d : 0xb98cff).fillRoundedRect(495, 533, Math.max(5, 206 * ratio), 5, 2);
   }
 }

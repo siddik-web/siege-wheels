@@ -1,3 +1,5 @@
+import '@fontsource/fredoka/400.css';
+import '@fontsource/fredoka/700.css';
 import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
 import { MenuScene } from './scenes/MenuScene';
@@ -5,18 +7,26 @@ import { CrewScene } from './scenes/CrewScene';
 import { BattleScene } from './scenes/BattleScene';
 import { BuilderScene } from './scenes/BuilderScene';
 import { WorkshopScene } from './scenes/WorkshopScene';
+import { CampaignScene } from './scenes/CampaignScene';
 import { WORLD_H, WORLD_W } from './sim/types';
+import { RENDER_SCALE } from './view';
 
-const game = new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: 'game',
-  width: WORLD_W,
-  height: WORLD_H,
-  backgroundColor: '#1b2a41',
-  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  input: { activePointers: 2 },
-  scene: [BootScene, MenuScene, CrewScene, BuilderScene, WorkshopScene, BattleScene]
-});
+function start() {
+  const game = new Phaser.Game({
+    type: Phaser.AUTO,
+    parent: 'game',
+    width: WORLD_W * RENDER_SCALE,
+    height: WORLD_H * RENDER_SCALE,
+    backgroundColor: '#1b2a41',
+    render: { antialias: true, roundPixels: false },
+    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+    input: { activePointers: 2 },
+    scene: [BootScene, MenuScene, CrewScene, BuilderScene, WorkshopScene, CampaignScene, BattleScene]
+  });
 
-// exposed for debugging and automated smoke tests
-(window as unknown as { __game: Phaser.Game }).__game = game;
+  // exposed for debugging and automated smoke tests
+  (window as unknown as { __game: Phaser.Game }).__game = game;
+}
+
+// Canvas text is rasterised once, so the font has to be ready before the first scene draws.
+Promise.all(['400 20px Fredoka', '700 20px Fredoka'].map(f => document.fonts.load(f))).finally(start);

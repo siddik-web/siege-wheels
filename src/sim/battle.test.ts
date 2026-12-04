@@ -31,7 +31,8 @@ describe('battle sim', () => {
 
   it('a shot ends the turn and can destroy blocks', () => {
     const s = createBattle(3, [crew(), crew()]);
-    const before = countBlocks(s.castles[1]) + s.heroes.filter(h => h.side === 1).reduce((n, h) => n + h.hp, 0);
+    const wallHp = () => s.castles[1].cells.flat().reduce((n, b) => n + (b?.hp ?? 0), 0);
+    const before = wallHp() + s.heroes.filter(h => h.side === 1).reduce((n, h) => n + h.hp, 0);
     const friendlyBefore = JSON.stringify({ castle: s.castles[0], heroes: s.heroes.filter(h => h.side === 0) });
     // search for a shot that reaches the enemy castle
     let landed = false;
@@ -46,7 +47,7 @@ describe('battle sim', () => {
     }
     expect(landed).toBe(true);
     expect(s.turn).toBe(1);
-    const after = countBlocks(s.castles[1]) + s.heroes.filter(h => h.side === 1).reduce((n, h) => n + h.hp, 0);
+    const after = wallHp() + s.heroes.filter(h => h.side === 1).reduce((n, h) => n + h.hp, 0);
     expect(after).toBeLessThan(before);
     expect(JSON.stringify({ castle: s.castles[0], heroes: s.heroes.filter(h => h.side === 0) })).toBe(friendlyBefore);
   });

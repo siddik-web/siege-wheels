@@ -1,10 +1,12 @@
 import Phaser from 'phaser';
-import { addButton, addStat, addText } from '../ui';
+import { drawBackdrop } from '../art';
+import { addButton, addPanel, addPill, addText, addTitle } from '../ui';
+import { setupCamera } from '../view';
 import {
   ARMOR_PER_LEVEL, BUDGET_PER_LEVEL, castleUpgradeCost, loadSave, MAX_UPGRADE, SaveData, writeSave
 } from '../save';
 import { BUILD_BUDGET } from '../sim/layouts';
-import { WORLD_H, WORLD_W } from '../sim/types';
+import { WORLD_W } from '../sim/types';
 
 type Key = keyof SaveData['upgrades'];
 
@@ -26,27 +28,31 @@ const CARDS: Card[] = [
 export class WorkshopScene extends Phaser.Scene {
   constructor() { super('Workshop'); }
 
-  create() { this.render(); }
+  create() {
+    setupCamera(this);
+    this.render();
+  }
 
   private render() {
+    this.tweens.killAll();
     this.children.removeAll(true);
     const save = loadSave();
-    this.add.rectangle(WORLD_W / 2, WORLD_H / 2, WORLD_W, WORLD_H, 0x1b2a41);
-    addText(this, WORLD_W / 2, 40, 'WORKSHOP', 38, '#fff7e0', true);
-    addStat(this, WORLD_W / 2, 82, 'coins', save.coins, '#f3a712', 24, 34);
+    drawBackdrop(this, 0.6);
+    addTitle(this, WORLD_W / 2, 42, 'WORKSHOP', 40);
+    addPill(this, WORLD_W - 86, 40, 'coins', save.coins);
 
     CARDS.forEach((card, i) => {
       const x = WORLD_W / 2 + (i === 0 ? -230 : 230);
       const lvl = save.upgrades[card.key];
       const maxed = lvl >= MAX_UPGRADE;
-      this.add.rectangle(x, 270, 400, 320, 0x2a3f5f).setStrokeStyle(4, 0x44566f);
+      addPanel(this, x, 270, 400, 330, { radius: 20 });
       this.add.image(x, 158, card.icon).setDisplaySize(76, 76);
       addText(this, x, 218, card.title, 26, '#fff', true);
-      this.add.text(x, 262, card.blurb, { fontFamily: 'system-ui, sans-serif', fontSize: '16px', color: '#cdd7e6', align: 'center', wordWrap: { width: 340 } }).setOrigin(0.5);
+      addText(this, x, 262, card.blurb, 16, '#cdd9f0').setWordWrapWidth(340).setAlign('center');
 
       // level pips
       for (let p = 0; p < MAX_UPGRADE; p++) {
-        this.add.rectangle(x - 60 + p * 30, 305, 24, 12, p < lvl ? 0xf3a712 : 0x44566f);
+        this.add.rectangle(x - 60 + p * 30, 305, 24, 12, p < lvl ? 0xffc53d : 0x44618f);
       }
       addText(this, x, 338, `Now: ${card.effect(lvl)}`, 18, '#fff');
       if (!maxed) addText(this, x, 362, `Next: ${card.effect(lvl + 1)}`, 16, '#7be495');
@@ -56,7 +62,7 @@ export class WorkshopScene extends Phaser.Scene {
       btn.setEnabled(!maxed && save.coins >= cost);
     });
 
-    addButton(this, WORLD_W / 2, 498, 200, 44, 'BACK', () => this.scene.start('Menu'), 0x44566f);
+    addButton(this, WORLD_W / 2, 498, 200, 46, 'BACK', () => this.scene.start('Menu'), 0x44618f);
   }
 
   private buy(key: Key) {

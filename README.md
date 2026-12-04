@@ -8,12 +8,19 @@ The game is a Progressive Web App (PWA), designed for landscape play on mobile a
 
 ## Features
 
+- **Sharp on high-DPI screens:** The canvas renders at 1.5 to 3 times the 960×540 design size to match the display.
+- **Controls:** Drag to aim. Keys `1`-`3` select a hero and `Esc` pauses. Phones in portrait are asked to rotate.
+- **Campaign:** 12 sieges with their own castles, enemy crews, wind and powder kegs. Earn up to three stars per level (win, keep two heroes alive, win within the shot par) and a coin bonus for each new star.
+- **Wind:** Changes every turn and pushes shots sideways. The aim guide only shows the first part of the arc (longer in the first three sieges).
+- **Powder kegs:** Barrels in enemy castles explode when destroyed and can chain.
+- **Super Shot:** Damaging the enemy fills a meter; spend a full meter on a shot with +50% damage and a wider blast.
+- **Structural collapse:** Blocks hold if they rest on a supported block or bridge at most three cells sideways from one. The builder outlines blocks that would fall.
 - **Destructible castles:** Build with stone and wood blocks. Projectile impacts damage structures, and unsupported blocks collapse.
 - **Turn-based artillery:** Aim by pulling back from your hero, then release to fire. Projectile motion uses a deterministic TypeScript simulation.
 - **Five playable heroes:**
   - **Cannoneer** — balanced artillery damage.
   - **Bomber** — powerful, wide-radius explosions.
-  - **Driller** — penetrates blocks before its final impact.
+  - **Driller** — penetrates up to three blocks before its final impact.
   - **Medic** — heals surviving crew members.
   - **Rallier** — boosts the crew's next attack.
 - **Build Castle:** Design a custom fortress with a limited build-point budget and three hero positions.
@@ -35,8 +42,8 @@ The game is a Progressive Web App (PWA), designed for landscape play on mobile a
 1. Open the game and enter **Build Castle** to customize your fortress, or use the default layout.
 2. Place stone, wood and hero slots within the available build budget. The layout must contain three valid hero positions supported by solid blocks.
 3. Open **Crew & Upgrades** to select three heroes and spend coins on their levels.
-4. Start a battle. Select one of your heroes, pull back from your castle to aim and set shot power, then release to fire.
-5. Use support heroes' **USE ABILITY** action when it is their turn.
+4. Start a campaign siege or a quick battle. Select one of your heroes, pull back from your castle to aim and set shot power, then release to fire.
+5. Select a support hero and tap **USE ABILITY**. Once no other shooter is left, support heroes can also fire a weak shot.
 6. Watch the challenge progress during the battle. Complete its objective to earn the 45-coin bonus.
 7. Spend battle rewards in **Crew & Upgrades** and the **Workshop** to prepare for harder opponents.
 
@@ -130,9 +137,9 @@ The current game is a single-player experience against AI opponents. Online PvP 
 
 Possible future additions:
 
-1. More arenas, environmental hazards and weather effects.
+1. More arenas, hazards and weather effects.
 2. Additional heroes, weapons and special abilities.
-3. A structured campaign, boss battles and milestone rewards.
+3. Boss battles and milestone rewards.
 4. More challenge types and difficulty modifiers.
 5. Online PvP with an authoritative server, matchmaking and ranked play.
 
