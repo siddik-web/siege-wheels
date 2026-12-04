@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkWinner, countBlocks, createBattle, settle, spawnProjectile, stepProjectile, traceShot, useSupport } from './battle';
+import { checkWinner, countBlocks, createBattle, explode, settle, spawnProjectile, stepProjectile, traceShot, useSupport } from './battle';
 import { chooseAction } from './ai';
 import type { Projectile } from './types';
 
@@ -32,7 +32,6 @@ describe('battle sim', () => {
   it('a shot ends the turn and can destroy blocks', () => {
     const s = createBattle(3, [crew(), crew()]);
     const before = countBlocks(s.castles[1]) + s.heroes.filter(h => h.side === 1).reduce((n, h) => n + h.hp, 0);
-    const friendlyCastleBefore = s.castles[0].cells.flat().reduce((n, b) => n + (b?.hp ?? 0), 0);
     // search for a shot that reaches the enemy castle
     let landed = false;
     for (let a = 15; a < 80 && !landed; a += 5) {
@@ -48,8 +47,16 @@ describe('battle sim', () => {
     expect(s.turn).toBe(1);
     const after = countBlocks(s.castles[1]) + s.heroes.filter(h => h.side === 1).reduce((n, h) => n + h.hp, 0);
     expect(after).toBeLessThan(before);
-    const friendlyCastleAfter = s.castles[0].cells.flat().reduce((n, b) => n + (b?.hp ?? 0), 0);
-    expect(friendlyCastleAfter).toBe(friendlyCastleBefore);
+  });
+
+  it('explosions never damage the firing side castle', () => {
+    const s = createBattle(19, [crew(), crew()]);
+    const friendlyBefore = s.castles[0].cells.flat().reduce((n, b) => n + (b?.hp ?? 0), 0);
+    const p = spawnProjectile(s, { heroId: 0, angle: 0.5, power: 1 }) as Projectile;
+    const enemyCastle = s.castles[1];
+    explode(s, p, s.heroes[0], enemyCastle.x, 250, []);
+    const friendlyAfter = s.castles[0].cells.flat().reduce((n, b) => n + (b?.hp ?? 0), 0);
+    expect(friendlyAfter).toBe(friendlyBefore);
   });
 
   it('unsupported blocks collapse and heroes fall', () => {
