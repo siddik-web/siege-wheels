@@ -22,6 +22,7 @@ type Phase = 'intro' | 'aim' | 'flying' | 'enemyWait' | 'paused' | 'over';
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; grav: number }
 
 const PULL_MAX = 150;
+const PULL_DEAD = 22;
 const GUIDE_LONG = 40; // trajectory preview points while learning
 const GUIDE_SHORT = 22;
 const QUICK_WIND = 60;
@@ -194,11 +195,13 @@ export class BattleScene extends Phaser.Scene {
     this.input.on('pointerdown', this.onDown, this);
     this.input.on('pointermove', this.onMove, this);
     this.input.on('pointerup', this.onUp, this);
+    this.input.on('pointerupoutside', this.onUp, this);
     this.events.once('shutdown', () => {
       keys?.removeAllListeners();
       this.input.off('pointerdown', this.onDown, this);
       this.input.off('pointermove', this.onMove, this);
       this.input.off('pointerup', this.onUp, this);
+      this.input.off('pointerupoutside', this.onUp, this);
     });
   }
 
@@ -237,10 +240,22 @@ export class BattleScene extends Phaser.Scene {
     this.pointer = { x: p.worldX, y: p.worldY };
     const fwd = hp.x - p.worldX; // pull back = away from enemy
     const up = p.worldY - hp.y; // pull down = shoot up
-    const dist = Math.hypot(fwd, up);
-    if (dist < 22 || fwd <= 0) { this.aim = null; return; }
-    const angle = Phaser.Math.Clamp(Math.atan2(up, fwd), 0.08, 1.5);
-    this.aim = { angle, power: Math.min(1, dist / PULL_MAX) };
+    const rawDist = Math.hypot(fwd, up);
+    // inside the dead zone = cancel zone: releasing there fires nothing
+    if (rawDist < PULL_DEAD) { this.aim = null; this.pointer = { x: hp.x, y: hp.y }; return; }
+    // keep the aim when the finger drifts past straight-down instead of dropping it
+    const angle = Phaser.Math.Clamp(Math.atan2(up, Math.max(fwd, 0)), 0.08, 1.5);
+    const dist = Math.min(rawDist, PULL_MAX);
+    // eased power so small pulls give fine control; dead zone is excluded from the range
+    const t = (dist - PULL_DEAD) / (PULL_MAX - PULL_DEAD);
+    const power = Math.min(1, Math.pow(t, 0.85));
+    // pull handle is clamped to the max radius so the drawn line matches the shot
+    this.pointer = { x: p.worldX, y: p.worldY };
+    if (rawDist > PULL_MAX) {
+      const k = PULL_MAX / rawDist;
+      this.pointer = { x: hp.x + (p.worldX - hp.x) * k, y: hp.y + (p.worldY - hp.y) * k };
+    }
+    this.aim = { angle, power };
   }
 
   private useAbility() {
