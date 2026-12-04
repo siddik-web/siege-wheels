@@ -9,7 +9,7 @@ The game is a Progressive Web App (PWA), designed for landscape play on mobile a
 ## Features
 
 - **Sharp on high-DPI screens:** The canvas renders at 1.5 to 3 times the 960×540 design size to match the display.
-- **Controls:** Drag to aim. Keys `1`-`3` select a hero and `Esc` pauses. Phones in portrait are asked to rotate.
+- **Controls:** Drag to aim. Keys `1`-`3` select a hero and `Esc` pauses. On phones held in portrait the game is drawn sideways at full size, so it works with rotation lock on.
 - **Campaign:** 12 sieges with their own castles, enemy crews, wind and powder kegs. Earn up to three stars per level (win, keep two heroes alive, win within the shot par) and a coin bonus for each new star.
 - **Wind:** Changes every turn and pushes shots sideways. The aim guide only shows the first part of the arc (longer in the first three sieges).
 - **Powder kegs:** Barrels in enemy castles explode when destroyed and can chain.

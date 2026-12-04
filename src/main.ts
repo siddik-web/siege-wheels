@@ -9,7 +9,7 @@ import { BuilderScene } from './scenes/BuilderScene';
 import { WorkshopScene } from './scenes/WorkshopScene';
 import { CampaignScene } from './scenes/CampaignScene';
 import { WORLD_H, WORLD_W } from './sim/types';
-import { RENDER_SCALE } from './view';
+import { fitCanvas, RENDER_SCALE } from './view';
 
 function start() {
   const game = new Phaser.Game({
@@ -19,10 +19,12 @@ function start() {
     height: WORLD_H * RENDER_SCALE,
     backgroundColor: '#1b2a41',
     render: { antialias: true, roundPixels: false },
-    scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+    scale: { mode: Phaser.Scale.NONE, fullscreenTarget: 'game' },
     input: { activePointers: 2 },
     scene: [BootScene, MenuScene, CrewScene, BuilderScene, WorkshopScene, CampaignScene, BattleScene]
   });
+
+  game.events.once(Phaser.Core.Events.READY, () => fitCanvas(game, document.getElementById('game')!));
 
   // exposed for debugging and automated smoke tests
   (window as unknown as { __game: Phaser.Game }).__game = game;
