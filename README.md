@@ -11,7 +11,7 @@ The game is a Progressive Web App (PWA), designed for landscape play on mobile a
 - **Music:** Looping menu and battle themes synthesized in the browser, with a separate music toggle.
 - **Reasons to return:** A seven-day daily reward, a coin bonus for consecutive wins, and bonus coins for big hits, K.O.s and combos.
 - **Sharp on high-DPI screens:** The canvas renders at 1.5 to 3 times the 960×540 design size to match the display.
-- **Controls:** Drag to aim. Keys `1`-`3` select a hero and `Esc` pauses. On phones held in portrait the game is drawn sideways at full size, so it works with rotation lock on.
+- **Controls:** Drag to aim. Keys `1`-`3` select a hero and `Esc` pauses. The game is landscape-first: phones held in portrait show a "Rotate your device" prompt, and the canvas and HUD respect device safe areas.
 - **Campaign:** 12 sieges with their own castles, enemy crews, wind and powder kegs. Earn up to three stars per level (win, keep two heroes alive, win within the shot par) and a coin bonus for each new star.
 - **Wind:** Changes every turn and pushes shots sideways. The aim guide only shows the first part of the arc (longer in the first three sieges).
 - **Powder kegs:** Barrels in enemy castles explode when destroyed and can chain.

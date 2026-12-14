@@ -17,42 +17,30 @@ export function setupCamera(scene: Phaser.Scene) {
 }
 
 /**
- * The battlefield is wide, so a phone held in portrait would shrink it to a thin strip. There the canvas
- * is drawn rotated a quarter turn instead: it fills the screen once the phone is held sideways, even with
- * rotation lock on.
+ * Landscape-first layout. The 960x540 canvas is letterboxed (never rotated) inside the stage, which already
+ * excludes the device safe areas. Portrait phones are covered by the "rotate your device" overlay in
+ * index.html, so every pointer position maps to the canvas through Phaser's ordinary bounds maths.
+ * The DOM HUD is sized to exactly the canvas rectangle and receives `--u`, CSS pixels per world unit.
  */
-export function fitCanvas(game: Phaser.Game, parent: HTMLElement) {
-  const touch = window.matchMedia('(pointer: coarse)');
+export function fitCanvas(game: Phaser.Game, stage: HTMLElement) {
+  const hud = document.getElementById('hud');
   const style = game.canvas.style;
-  let rotated = false;
-  let width = 0;
 
   const layout = () => {
-    const w = parent.clientWidth, h = parent.clientHeight;
-    rotated = touch.matches && h > w;
-    const k = Math.min((rotated ? h : w) / WORLD_W, (rotated ? w : h) / WORLD_H);
-    width = WORLD_W * k;
-    Object.assign(style, {
-      position: 'absolute', left: '50%', top: '50%', width: `${width}px`, height: `${WORLD_H * k}px`,
-      transform: `translate(-50%, -50%)${rotated ? ' rotate(90deg)' : ''}`
-    });
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h) return;
+    const k = Math.min(w / WORLD_W, h / WORLD_H);
+    const cw = Math.floor(WORLD_W * k), ch = Math.floor(WORLD_H * k);
+    const left = Math.round((w - cw) / 2), top = Math.round((h - ch) / 2);
+    Object.assign(style, { position: 'absolute', left: `${left}px`, top: `${top}px`, width: `${cw}px`, height: `${ch}px`, transform: 'none' });
+    if (hud) {
+      Object.assign(hud.style, { left: `${left}px`, top: `${top}px`, width: `${cw}px`, height: `${ch}px` });
+      hud.style.setProperty('--u', `${cw / WORLD_W}px`);
+    }
     game.scale.refresh();
   };
-  new ResizeObserver(layout).observe(parent);
+  new ResizeObserver(layout).observe(stage);
+  window.addEventListener('orientationchange', () => setTimeout(layout, 120));
+  window.visualViewport?.addEventListener('resize', layout);
   layout();
-
-  // Phaser maps touches assuming an upright canvas, so turn them back into canvas space first.
-  const input = game.input;
-  const upright = input.transformPointer.bind(input);
-  input.transformPointer = (pointer, pageX, pageY, wasMove) => {
-    if (!rotated) return upright(pointer, pageX, pageY, wasMove);
-    const { canvasBounds: b, displayScale } = game.scale;
-    const p = unrotate(pageX - b.centerX, pageY - b.centerY, game.canvas.width / width);
-    upright(pointer, b.x + (p.x + game.canvas.width / 2) / displayScale.x, b.y + (p.y + game.canvas.height / 2) / displayScale.y, wasMove);
-  };
-}
-
-/** Offset from the centre of a canvas rotated 90 degrees clockwise, back to unrotated canvas pixels. */
-function unrotate(dx: number, dy: number, pixelsPerCss: number) {
-  return { x: dy * pixelsPerCss, y: -dx * pixelsPerCss };
 }
