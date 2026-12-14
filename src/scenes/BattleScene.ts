@@ -12,7 +12,8 @@ import {
   canShoot, createBattle, heroPos, spawnProjectile, stepProjectile, traceShot, useSupport, castleTop, countBlocks
 } from '../sim/battle';
 import { chooseAction, Difficulty } from '../sim/ai';
-import { CampaignLevel, LEVELS, playerShots, STAR_REWARD, starsFor } from '../sim/campaign';
+import { CampaignLevel, CHAPTERS, LEVELS, playerShots, STAR_REWARD, starsFor } from '../sim/campaign';
+import { addBattle, chapterBonuses, newAchievements, rankFor, rankTitle, RANK_COINS, xpForBattle } from '../sim/progress';
 import {
   Block, BattleState, CHARGE_FULL, CASTLE_COLS, CASTLE_ROWS, CELL, GROUND_Y, Hero, HeroKind, ImpactEvent, Projectile, Shot,
   WORLD_H, WORLD_W
@@ -54,6 +55,9 @@ export class BattleScene extends Phaser.Scene {
   private shot: { alive: number; blocks: number; health: number } | null = null; // enemy before the player's shot
   private combo = 0;
   private skillCoins = 0;
+  private koTotal = 0;
+  private bestCombo = 0;
+  private supersUsed = 0;
   private slowT = 0;
   private difficulty: Difficulty = 'easy';
   private aiSeed = 1;
@@ -93,6 +97,9 @@ export class BattleScene extends Phaser.Scene {
     this.shot = null;
     this.combo = 0;
     this.skillCoins = 0;
+    this.koTotal = 0;
+    this.bestCombo = 0;
+    this.supersUsed = 0;
     this.slowT = 0;
     this.tweens.timeScale = 1;
     this.proj = null;
@@ -287,6 +294,8 @@ export class BattleScene extends Phaser.Scene {
     this.shot = null;
     this.combo = after.health < before.health ? this.combo + 1 : 0;
     const kos = before.alive - after.alive;
+    this.koTotal += kos;
+    this.bestCombo = Math.max(this.bestCombo, this.combo);
     const call = shotCallout({ kos, blocks: before.blocks - after.blocks, combo: this.combo });
     if (!call) return;
     this.skillCoins += call.bonus;
@@ -313,6 +322,7 @@ export class BattleScene extends Phaser.Scene {
       : this.add.image(p.x, p.y, 'cannonball').setDisplaySize(15, 15);
     this.projImg.setDepth(3);
     if (p.super) {
+      if (mine) this.supersUsed++;
       this.projImg.setScale(this.projImg.scaleX * 1.6, this.projImg.scaleY * 1.6).setTint(0xffd36a);
       this.superArmed = false;
     }
@@ -364,9 +374,11 @@ export class BattleScene extends Phaser.Scene {
     let note: string;
     let good = false;
     let stars = 0;
+    let oldBest = 0;
     if (this.level) {
       stars = starsFor(won, survivors, this.state.turnCount, this.level.par);
       const best = save.stars[this.levelIndex] ?? 0;
+      oldBest = best;
       const bonus = Math.max(0, stars - best) * STAR_REWARD;
       if (stars > best) save.stars[this.levelIndex] = stars;
       coins += bonus;
@@ -386,13 +398,38 @@ export class BattleScene extends Phaser.Scene {
     save.winStreak = won ? save.winStreak + 1 : 0;
     const streakCoins = won ? winStreakBonus(save.winStreak) : 0;
     coins += streakCoins + this.skillCoins;
+    save.trophies = Math.max(0, save.trophies + trophyDelta);
+
+    // progression: xp, stats, chapter rewards and achievements
+    const newStars = this.level ? Math.max(0, stars - (oldBest)) : 0;
+    const summary = { won, stars: newStars, kos: this.koTotal, blocks: enemyBlocksDestroyed, bestCombo: this.bestCombo, supers: this.supersUsed };
+    const oldRank = rankFor(save.xp);
+    const xp = xpForBattle(summary);
+    save.xp += xp;
+    save.stats = addBattle(save.stats, save.winStreak, summary);
+    const rankCoins = (rankFor(save.xp) - oldRank) * RANK_COINS;
+    const bonuses = chapterBonuses(save.stars, CHAPTERS, save.claims);
+    save.claims.push(...bonuses.map(b => b.id));
+    const bonusCoins = bonuses.reduce((n, b) => n + b.coins, 0);
+    const earned = newAchievements(save.achievements, {
+      stats: save.stats, stars: save.stars, levelsTotal: LEVELS.length,
+      maxHeroLevel: Math.max(...Object.values(save.levels))
+    });
+    save.achievements.push(...earned.map(a => a.id));
+    const prizeCoins = earned.reduce((n, a) => n + a.coins, 0);
+    coins += rankCoins + bonusCoins + prizeCoins;
+    save.coins += coins;
+    writeSave(save);
     const extras = [
+      `XP +${xp}`,
       this.skillCoins ? `Skill shots +${this.skillCoins}` : '',
       streakCoins ? `Win streak x${save.winStreak} +${streakCoins}` : ''
     ].filter(Boolean).join('     ');
-    save.trophies = Math.max(0, save.trophies + trophyDelta);
-    save.coins += coins;
-    writeSave(save);
+    const banners = [
+      ...(rankFor(save.xp) > oldRank ? [`RANK UP!  ${rankTitle(rankFor(save.xp)).toUpperCase()}  +${rankCoins}`] : []),
+      ...bonuses.map(b => `${b.label}  +${b.coins}`),
+      ...earned.map(a => `ACHIEVEMENT: ${a.name.toUpperCase()}  +${a.coins}`)
+    ];
 
     Music.stop();
     this.tweens.timeScale = 1;
@@ -418,7 +455,23 @@ export class BattleScene extends Phaser.Scene {
     [dim, card, emblem, title, reward, coinStat, result, detail, again.container, crew.container, menu.container]
       .forEach((o, i) => { o.setDepth(i === 0 ? 100 : 101); this.overlay.push(o); });
     emblem.setDepth(102);
+    this.showBanners(banners);
     this.tweens.add({ targets: emblem, scale: { from: 0, to: emblem.scale }, duration: 450, ease: 'Back.easeOut' });
+  }
+
+  /** Slide achievement / rank-up banners in one after another. */
+  private showBanners(lines: string[]) {
+    lines.forEach((line, i) => {
+      const y = 28 + i * 40;
+      const bg = addPanel(this, WORLD_W / 2, y, 460, 34, { fill: 0x7a4a12, border: 0xffe27a, radius: 17 });
+      const t = addText(this, WORLD_W / 2, y, line, 16, '#fff', true);
+      const parts = [bg, t];
+      parts.forEach(o => { o.setDepth(120).setAlpha(0); this.overlay.push(o); });
+      this.tweens.add({
+        targets: parts, alpha: 1, delay: 1100 + i * 600, duration: 250,
+        onStart: () => Sfx.cheer(2)
+      });
+    });
   }
 
   private countUp(label: Phaser.GameObjects.Text, total: number) {
