@@ -11,6 +11,7 @@ import { BattleScene } from './scenes/BattleScene';
 import { BuilderScene } from './scenes/BuilderScene';
 import { WorkshopScene } from './scenes/WorkshopScene';
 import { CampaignScene } from './scenes/CampaignScene';
+import { AchievementsScene } from './scenes/AchievementsScene';
 import { WORLD_H, WORLD_W } from './sim/types';
 import { fitCanvas, RENDER_SCALE } from './view';
 
@@ -25,7 +26,7 @@ function start() {
     render: { antialias: true, roundPixels: false },
     scale: { mode: Phaser.Scale.NONE, fullscreenTarget: 'stage' },
     input: { activePointers: 2 },
-    scene: [BootScene, MenuScene, CrewScene, BuilderScene, WorkshopScene, CampaignScene, BattleScene]
+    scene: [BootScene, MenuScene, CrewScene, BuilderScene, WorkshopScene, CampaignScene, AchievementsScene, BattleScene]
   });
 
   game.events.once(Phaser.Core.Events.READY, () => fitCanvas(game, document.getElementById('stage')!));

@@ -7,6 +7,7 @@ import { addButton, addFullscreenButton, addMusicButton, addMuteButton, addPanel
 import { setupCamera } from '../view';
 import { loadSave, writeSave } from '../save';
 import { LEVELS } from '../sim/campaign';
+import { rankProgress, rankTitle } from '../sim/progress';
 import { GROUND_Y, WORLD_W } from '../sim/types';
 
 export class MenuScene extends Phaser.Scene {
@@ -45,6 +46,14 @@ export class MenuScene extends Phaser.Scene {
     addMuteButton(this, WORLD_W - 64, 32, 108, 38);
     addMusicButton(this, WORLD_W - 180, 32, 108, 38);
     addFullscreenButton(this, WORLD_W - 306, 32, 128, 38);
+
+    // player rank bar and achievements
+    const { rank, into, need } = rankProgress(save.xp);
+    addText(this, 100, 500, `RANK ${rank}  ${rankTitle(rank).toUpperCase()}`, 14, GOLD, true);
+    const bar = this.add.graphics();
+    bar.fillStyle(0x0b1426, 0.7).fillRoundedRect(190, 495, 150, 10, 5);
+    bar.fillStyle(0xffc53d).fillRoundedRect(190, 495, Math.max(8, 150 * into / need), 10, 5);
+    addButton(this, WORLD_W - 100, 500, 176, 36, `ACHIEVEMENTS ${save.achievements.length}`, () => this.scene.start('Achievements'), 0x8a63c9);
     this.showDailyReward();
   }
 
